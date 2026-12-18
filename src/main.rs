@@ -51,6 +51,10 @@ fn serve(mut stream: TcpStream) -> io::Result<()> {
             "text/javascript; charset=utf-8",
             include_bytes!("../web/game.js"),
         ),
+        Some("/legacy.mjs") => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/legacy.mjs"),
+        ),
         Some("/style.css") => (
             "text/css; charset=utf-8",
             include_bytes!("../web/style.css"),

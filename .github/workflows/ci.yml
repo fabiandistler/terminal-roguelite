@@ -9,4 +9,5 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo fmt --check
       - run: cargo test --locked
+      - run: node --test web/legacy.test.mjs
       - run: cargo build --release --locked
