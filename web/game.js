@@ -9,7 +9,12 @@ const {width, height} = canvas;
 const keys = new Set();
 const axes = {move: [0, 0], aim: [0, 0]};
 const keyboard = new Set(['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'q', ' ']);
-const rooms = ['The Kiln', 'Cinderworks', 'Ash Passage', 'The Iron Gate', 'Root Vault', 'Basalt Halls', 'The Hollow Crown'];
+const rooms = ['The Kiln', 'Cinderworks', 'Ash Passage', 'Smelter Gallery', 'The Iron Gate',
+  'Root Vault', 'Basalt Halls', 'Cinder Labyrinth', 'The Hollow Crown'];
+const formations = ['Crosswind', 'Broken Aisle', 'The Pocket', 'Split Lane', 'Furnace Banks',
+  'Open Court', 'Switchback', 'Needle Court', 'Ruined Ring'];
+const chamberLight = ['#71351a20', '#77572937', '#65374840', '#7b40253c', '#3837774a',
+  '#0968453f', '#11335150', '#44244850', '#71234b50'];
 const materials = ['Clay', 'Iron', 'Rootwood', 'Basalt'];
 const materialColors = ['#eaac7a', '#b9dfff', '#a8ed94', '#ddabd9'];
 const parts = ['Torso', 'Arms', 'Legs'];
@@ -38,11 +43,15 @@ let hudKey = '';
 let workshopKey = '';
 let mode = 0;
 let dashRequested = false;
+let playerLean = 0;
+let wake = [];
+let wallHit = null;
+let wallContact = false;
 
 const state = {
   room: 0, x: 1, y: 2, hp: 3, aimX: 4, aimY: 5, slash: 6, end: 7,
   enemies: 9, shots: 10, loot: 11, hurt: 12, totalRooms: 13, layout: 14, maxHp: 15,
-  dash: 16, reward: 17, kills: 18, dashing: 19, enemyShots: 20,
+  dash: 16, reward: 17, kills: 18, dashing: 19, enemyShots: 20, pillars: 21,
 };
 
 function loadImage(path) {
@@ -62,7 +71,7 @@ async function startClient() {
   backdrop = ground;
   atlas = sprites;
   renderLegacy();
-  showScreen('launch', 'The seven chambers', 'Hollow Crown',
+  showScreen('launch', 'The descent', 'Hollow Crown',
     'Rise from the kiln. Rebuild your body from the fallen and break the crown.', 'Begin descent', false);
   requestAnimationFrame(frame);
 }
@@ -175,6 +184,7 @@ byId('pause').addEventListener('click', togglePause);
 byId('start').addEventListener('click', () => {
   if (screen !== 'pause') {
     engine.restart_seeded(crypto.getRandomValues(new Uint32Array(1))[0], boonId);
+    clearMotion();
     setMode(0);
   }
   resume();
@@ -309,14 +319,17 @@ function updateEquip() {
 
 function updateHud(value) {
   const room = value(state.room);
+  const layout = value(state.layout);
   const enemies = value(state.enemies);
   const hp = Math.ceil(value(state.hp));
   const maxHp = value(state.maxHp);
   const dash = value(state.dash);
-  const nextHud = [room, enemies, hp, maxHp, dash > 0, screen].join('/');
+  const nextHud = [room, layout, enemies, hp, maxHp, dash > 0, screen].join('/');
   if (nextHud !== hudKey) {
     hudKey = nextHud;
     byId('room').textContent = rooms[room];
+    const pillars = value(state.pillars);
+    byId('formation').textContent = `${formations[layout]} · ${pillars} pillars`;
     byId('depth').textContent = `Chamber ${room + 1} / ${value(state.totalRooms)}`;
     const gate = room + 1 === value(state.totalRooms) ? 'Crown broken' : value(state.reward) ? 'Relic awaits' : 'East gate open →';
     byId('encounter').textContent = enemies ? `${enemies} ${enemies === 1 ? 'enemy' : 'enemies'}` : gate;
@@ -367,13 +380,17 @@ function frame(now) {
   const {value} = engine;
   if (screen === 'play') {
     const move = axis(axes.move, 'a', 'd', 'w', 's');
-    const aim = mouse ? [mouse[0] - value(state.x), mouse[1] - value(state.y)]
+    const x = value(state.x), y = value(state.y), room = value(state.room);
+    const aim = mouse ? [mouse[0] - x, mouse[1] - y]
       : axis(axes.aim, 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown');
     if (dashRequested) {
       engine.dodge(...move);
       dashRequested = false;
     }
+    const dashing = value(state.dashing);
     engine.tick(dt, ...move, ...aim);
+    if (room !== value(state.room)) clearMotion();
+    else updateMotion(value, x, y, dashing, dt);
     const end = value(state.end);
     if (end) finishRun(end);
     else if (value(state.reward)) showRewards();
@@ -383,6 +400,41 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+function clearMotion() {
+  wake = [];
+  playerLean = 0;
+  wallHit = null;
+  wallContact = false;
+}
+
+function updateMotion(value, previousX, previousY, dashing, dt) {
+  if (dt === 0) return;
+  const x = value(state.x), y = value(state.y);
+  const vx = (x - previousX) / dt;
+  const vy = (y - previousY) / dt;
+  playerLean = motion.matches ? 0 : Math.max(-.21, Math.min(.21, vx / 2200));
+  wake = wake.filter(point => (point.life -= dt) > 0);
+  if (dashing && !motion.matches && Math.hypot(vx, vy) > 150) {
+    wake.push({x: previousX, y: previousY, life: .12});
+  }
+  if (wallHit) {
+    wallHit.life -= dt;
+    if (wallHit.life <= 0) wallHit = null;
+  }
+  const blocked = dashing && Math.hypot(vx, vy) < 70 && nearStone(value, x, y, 800 * dt);
+  if (blocked && !wallContact) wallHit = {x, y, life: .2};
+  wallContact = blocked;
+}
+
+function nearStone(value, x, y, dashStep) {
+  if (x <= 37 + dashStep || x >= width - 37 - dashStep
+    || y <= 51 + dashStep || y >= height - 45 - dashStep) return true;
+  for (let index = 0; index < value(state.pillars); index++) {
+    if (Math.hypot(x - engine.entity(3, index, 0), y - engine.entity(3, index, 1)) <= 43 + dashStep) return true;
+  }
+  return false;
+}
+
 const sprites = [
   [0, 0, .5, .443],
   [.5, 0, .5, .443],
@@ -390,12 +442,13 @@ const sprites = [
   [.5, .443, .5, .557],
 ];
 
-function sprite(id, x, y, size, facing = 1, filter = 'none') {
+function sprite(id, x, y, size, facing = 1, filter = 'none', lean = 0) {
   const [left, top, sw, sh] = sprites[id];
   const tall = size * sh * atlas.height / (sw * atlas.width);
   disc(x, y - 2, size * .31, '#05070991', .33);
   ctx.save();
   ctx.translate(x, y);
+  ctx.rotate(lean);
   ctx.scale(facing, 1);
   ctx.filter = filter;
   ctx.drawImage(atlas, left*atlas.width, top*atlas.height, sw*atlas.width, sh*atlas.height,
@@ -426,7 +479,7 @@ function draw(value, time) {
   const layout = value(state.layout);
   const enemyCount = value(state.enemies);
   ctx.drawImage(backdrop, 0, 0, width, height);
-  ctx.fillStyle = ['#71351a20', '#77572937', '#65374840', '#3837774a', '#0968453f', '#11335150', '#71234b50'][room];
+  ctx.fillStyle = chamberLight[room];
   ctx.fillRect(0, 0, width, height);
 
   if (!enemyCount && room + 1 < value(state.totalRooms)) {
@@ -444,14 +497,17 @@ function draw(value, time) {
 
   const actors = [];
   const {entity} = engine;
-  for (let index = 0; index < 2; index++) {
+  for (let index = 0; index < value(state.pillars); index++) {
     const x = entity(3, index, 0), y = entity(3, index, 1);
+    disc(x, y, 43, '#19171178', 1, '#c3a47565');
+    disc(x, y, 38, '#0f120e9b', 1, '#ab875249');
     actors.push([y, () => sprite(3, x, y+20, 92)]);
   }
   for (let index = 0; index < enemyCount; index++) {
     const x = entity(0, index, 0), y = entity(0, index, 1);
     const kind = entity(0, index, 2), windup = entity(0, index, 3);
     const hp = entity(0, index, 6);
+    const impact = Math.min(1, entity(0, index, 9) / (kind >= 2 ? 80 : 320));
     const phase = kind >= 2 && entity(0, index, 8);
     if (windup > 0) {
       const targetX = entity(0, index, 4), targetY = entity(0, index, 5);
@@ -466,18 +522,20 @@ function draw(value, time) {
         if (attack === 5) telegraphCircle(x, y, 106, windup);
       }
     }
-    const bob = Math.sin(time*(kind === 1 ? 14 : 7)+index) * 2;
+    const bob = motion.matches ? 0 : Math.sin(time*(kind === 1 ? 14 : 7)+index) * 2;
     const size = [91, 73, 158, 177][kind];
     actors.push([y, () => {
       if (phase) light(x, y - 32, 90, '#ff4e3b91');
       const filter = ['hue-rotate(26deg) brightness(1.25)', 'none', 'none', 'hue-rotate(315deg) saturate(1.35)'][kind];
-      sprite(kind >= 2 ? 2 : 1, x, y+18+bob, size, x < value(state.x) ? 1 : -1, filter);
+      sprite(kind >= 2 ? 2 : 1, x, y+18+bob, size, x < value(state.x) ? 1 : -1,
+        impact > .24 ? `${filter === 'none' ? '' : filter} brightness(${1 + .85 * impact})` : filter);
       if (kind >= 2) paintBossHealth(x, Math.max(70, y - size * .82), hp, kind, phase);
+      if (impact > .14) paintImpact(x, y - size * .42, impact, '#ffd699');
     }]);
   }
   for (let index = 0; index < value(state.loot); index++) {
     const x = entity(2, index, 0), y = entity(2, index, 1);
-    const float = Math.sin(time*4+index)*5;
+    const float = motion.matches ? 0 : Math.sin(time*4+index)*5;
     light(x, y-15, 24, '#ffe4a280');
     ctx.save();
     ctx.translate(x, y-15+float);
@@ -491,21 +549,9 @@ function draw(value, time) {
 
   const x = value(state.x), y = value(state.y);
   const aimX = value(state.aimX), aimY = value(state.aimY);
-  if (value(state.slash) > 0) {
-    const angle = Math.atan2(aimY, aimX);
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, value(state.slash)*9);
-    ctx.beginPath();
-    ctx.arc(x, y, 108, angle-1.11, angle+1.11);
-    ctx.arc(x, y, 84, angle+1.11, angle-1.11, true);
-    ctx.closePath();
-    ctx.fillStyle = '#ffca81b8';
-    ctx.strokeStyle = '#fff4bd';
-    ctx.lineWidth = 3;
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
+  const slash = value(state.slash);
+  if (slash > 0) paintSlash(x, y, Math.atan2(aimY, aimX), slash);
+  if (!motion.matches) paintWake();
 
   actors.push([y, () => {
     disc(x, y+12, 27, '#77f0e867', .26);
@@ -514,15 +560,66 @@ function draw(value, time) {
       disc(x, y+9, 41, '#b8fff05c', .42, '#c6fff0');
     }
     if (value(state.hurt) > .25) light(x, y-24, 64, '#ff633e91');
-    const bob = Math.sin(time * 9) * 2;
+    const bob = motion.matches ? 0 : Math.sin(time * 9) * 2;
     const torso = engine.material(0, 0);
     const filter = ['none', 'saturate(.6) hue-rotate(22deg)', 'hue-rotate(49deg)', 'hue-rotate(300deg)'][torso];
-    sprite(0, x, y+14+bob, 108, aimX < -0.1 ? -1 : 1, filter);
+    sprite(0, x, y+14+bob, 108, aimX < -0.1 ? -1 : 1, filter, playerLean);
   }]);
   actors.sort(([left], [right]) => left - right).forEach(([, paint]) => paint());
 
+  if (wallHit) paintImpact(wallHit.x, wallHit.y + 5, wallHit.life / .2, '#c6fff0');
   paintProjectiles(entity, 1, value(state.shots), ['#70ffefb0', '#8bf7edbd', '#d7fff1']);
   paintProjectiles(entity, 4, value(state.enemyShots), ['#fa5b36c4', '#ff8b67', '#fff0bd']);
+}
+
+function paintSlash(x, y, angle, slash) {
+  const strength = Math.min(1, slash / .17);
+  const spread = motion.matches ? 1.11 : .9 + .21 * (1 - strength);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, strength * 1.7);
+  ctx.beginPath();
+  ctx.arc(x, y, 111, angle - spread, angle + spread);
+  ctx.arc(x, y, 72, angle + spread, angle - spread, true);
+  ctx.closePath();
+  ctx.fillStyle = '#f8aa6559';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, 107, angle - spread, angle + spread);
+  ctx.strokeStyle = '#ffcf7e';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.strokeStyle = '#fff4bd';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintWake() {
+  ctx.save();
+  for (const point of wake) {
+    ctx.globalAlpha = point.life / .12;
+    disc(point.x, point.y + 8, 24 - point.life * 65, '#80e7d980', .36);
+  }
+  ctx.restore();
+}
+
+function paintImpact(x, y, strength, color) {
+  const expansion = motion.matches ? 0 : 1 - strength;
+  const radius = 13 + expansion * 16;
+  ctx.save();
+  ctx.globalAlpha = Math.min(.95, strength * 1.6);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let index = 0; index < 7; index++) {
+    const direction = index * Math.PI * 2 / 7 + .13;
+    const dx = Math.cos(direction), dy = Math.sin(direction);
+    ctx.moveTo(x + dx * radius, y + dy * radius);
+    ctx.lineTo(x + dx * (radius + 12), y + dy * (radius + 12));
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function telegraphCircle(x, y, radius, windup) {

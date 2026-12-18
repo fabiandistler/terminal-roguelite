@@ -27,17 +27,21 @@
         <div class="arena">
           <canvas id="arena" width="1000" height="600" tabindex="0" aria-label="Combat arena"></canvas>
           <div class="location">
-            <div><small id="depth">Chamber 1 / 7</small><strong id="room">The Kiln</strong></div>
+            <div>
+              <small id="depth">Chamber 1 / 9</small>
+              <strong id="room">The Kiln</strong>
+              <span id="formation"></span>
+            </div>
             <div id="encounter"></div>
           </div>
           <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="message">
             <div class="scene">
-              <div class="scene-kicker" id="scene-kicker">The seven chambers</div>
+              <div class="scene-kicker" id="scene-kicker">The descent</div>
               <h2 id="title" tabindex="-1">Hollow Crown</h2>
               <p id="message" role="status">Rise from the kiln. Rebuild your body from the fallen and break the crown.</p>
               <p id="launch-help">
-                <span class="desktop-help">Move with WASD. Attack with the arrow keys or mouse. Press Space to dash.</span>
-                <span class="touch-help">Use the left stick to move and the right stick to attack. Tap Dash to evade.</span>
+                <span class="desktop-help">Move with WASD. Attack with the arrow keys or mouse. Press Space to dash through danger and ram enemies.</span>
+                <span class="touch-help">Use the left stick to move and the right stick to attack. Tap Dash to evade and ram enemies.</span>
               </p>
               <div id="choices" class="choices" hidden></div>
               <div id="legacy" class="legacy" hidden>
@@ -56,7 +60,7 @@
           <div class="combat-buttons">
             <div class="mode" aria-label="Weapon">
               <button type="button" id="melee" aria-pressed="true" disabled>Blade</button>
-              <button type="button" id="ranged" aria-pressed="false" disabled>Bolt</button>
+              <button type="button" id="ranged" title="Bolts ricochet off one pillar" aria-pressed="false" disabled>Bolt</button>
             </div>
             <button type="button" id="dash" disabled>Dash</button>
           </div>

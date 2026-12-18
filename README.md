@@ -1,9 +1,9 @@
 # Hollow Crown
 
 An original browser action roguelite. Scavenge parts for your golem and
-survive seven chambers guarded by two Wardens. Each run shuffles the rooms
-and lets you build around a different set of relics. The Rust simulation
-runs locally in WebAssembly.
+survive nine chambers guarded by two Wardens. Every run rearranges cover,
+varies enemy approaches, and offers a different set of relics. The Rust
+simulation runs locally in WebAssembly.
 
 ## Play
 
@@ -21,6 +21,9 @@ Open [the game](http://127.0.0.1:8000).
   to pause.
 - On a touch screen, use the left stick to move and the right stick to aim
   and attack. Tap the buttons to switch weapons or dash.
+- Ram enemies with the dash to knock them back and interrupt smaller foes.
+  Blade strikes send enemies sliding. Bolts can ricochet once off stone
+  pillars, so an angled shot can reach an enemy behind cover.
 - Pick a reward after clearing a chamber. Salvage glowing fragments and
   reforge at the Field Forge before leaving through the east gate.
   Torso changes armor, arms change attack damage and cadence, and legs

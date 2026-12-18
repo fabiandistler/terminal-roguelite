@@ -1,20 +1,14 @@
 use std::cell::RefCell;
 
+mod chambers;
 mod combat;
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 600.0;
 const START: Point = Point(105.0, 300.0);
-const ROOM_COUNT: usize = 7;
-const PILLARS: [[Point; 2]; ROOM_COUNT] = [
-    [Point(390.0, 185.0), Point(630.0, 425.0)],
-    [Point(375.0, 410.0), Point(650.0, 175.0)],
-    [Point(340.0, 185.0), Point(340.0, 420.0)],
-    [Point(465.0, 303.0), Point(660.0, 125.0)],
-    [Point(405.0, 296.0), Point(565.0, 296.0)],
-    [Point(575.0, 190.0), Point(575.0, 415.0)],
-    [Point(385.0, 143.0), Point(545.0, 450.0)],
-];
+const ROOM_COUNT: usize = chambers::LAYOUT_COUNT;
+const MID_WARDEN: usize = 4;
+const CROWN_WARDEN: usize = ROOM_COUNT - 1;
 
 #[derive(Clone, Copy, Default)]
 struct Point(f32, f32);
@@ -48,6 +42,8 @@ impl Point {
 #[derive(Clone, Copy)]
 struct Enemy {
     position: Point,
+    knockback: Point,
+    hit_by_dash: bool,
     health: f32,
     kind: u8,
     windup: f32,
@@ -61,6 +57,8 @@ impl Enemy {
     fn new(position: Point, kind: u8) -> Self {
         Self {
             position,
+            knockback: Point::default(),
+            hit_by_dash: false,
             health: [38.0, 21.0, 155.0, 230.0][usize::from(kind)],
             kind,
             windup: 0.0,
@@ -76,14 +74,17 @@ struct Shot {
     position: Point,
     direction: Point,
     life: f32,
+    bounced: bool,
 }
 
 struct Game {
     room: usize,
     layout: usize,
     layouts: [usize; ROOM_COUNT],
+    pillars: Vec<Point>,
     random: RunRandom,
     player: Point,
+    velocity: Point,
     aim: Point,
     health: f32,
     max_health: f32,
@@ -120,8 +121,10 @@ impl Game {
             room: 0,
             layout: 0,
             layouts,
+            pillars: Vec::new(),
             random,
             player: START,
+            velocity: Point::default(),
             aim: Point(1.0, 0.0),
             health: max_health,
             max_health,
@@ -155,7 +158,9 @@ impl Game {
     fn enter(&mut self, room: usize) {
         self.room = room;
         self.layout = self.layouts[room];
+        self.pillars = chambers::pillars(self.layout, &mut self.random);
         self.player = START;
+        self.velocity = Point::default();
         self.invulnerable = 0.0;
         self.cooldown = 0.0;
         self.strike = 0.0;
@@ -163,7 +168,7 @@ impl Game {
         self.shots.clear();
         self.hostile_shots.clear();
         self.reward_pending = false;
-        self.rewards = if room == ROOM_COUNT - 1 {
+        self.rewards = if room == CROWN_WARDEN {
             None
         } else {
             let mut relics = [
@@ -177,21 +182,13 @@ impl Game {
             Some([Reward::Mend, relics[0], relics[1]])
         };
         self.enemies = match room {
-            3 => vec![Enemy::new(Point(765.0, 300.0), 2)],
-            6 => vec![Enemy::new(Point(765.0, 300.0), 3)],
+            MID_WARDEN => vec![Enemy::new(chambers::warden_position(&mut self.random), 2)],
+            CROWN_WARDEN => vec![Enemy::new(chambers::warden_position(&mut self.random), 3)],
             _ => {
-                let enemy_count = [2, 3, 3, 1, 4, 4, 1][room];
+                let enemy_count = [2, 3, 3, 4, 0, 4, 4, 5, 0][room];
                 let melee_count = 1 + self.random.index(enemy_count - 1);
-                let mut positions = [
-                    Point(750.0, 160.0),
-                    Point(815.0, 245.0),
-                    Point(735.0, 365.0),
-                    Point(830.0, 455.0),
-                ];
-                self.random.shuffle(&mut positions);
-                positions
+                chambers::enemy_positions(&self.pillars, enemy_count, room == 0, &mut self.random)
                     .into_iter()
-                    .take(enemy_count)
                     .enumerate()
                     .map(|(index, position)| Enemy::new(position, u8::from(index >= melee_count)))
                     .collect()
@@ -243,10 +240,12 @@ impl Game {
         if self.health <= 0.0 {
             self.state = 1;
         } else if self.enemies.is_empty() {
-            if self.room == ROOM_COUNT - 1 {
+            if self.room == CROWN_WARDEN {
                 self.state = 2;
             } else if self.rewards.is_some() {
                 self.reward_pending = true;
+                self.velocity = Point::default();
+                self.dash = combat::Dash::default();
                 self.shots.clear();
                 self.hostile_shots.clear();
             } else if !was_at_exit && self.at_exit() {
@@ -344,15 +343,15 @@ impl RunRandom {
     }
 }
 
-fn inside(position: Point, pillars: &[Point; 2]) -> bool {
+fn inside(position: Point, pillars: &[Point]) -> bool {
     (37.0..=WIDTH - 37.0).contains(&position.0)
         && (51.0..=HEIGHT - 45.0).contains(&position.1)
         && pillars
             .iter()
-            .all(|pillar| position.offset(*pillar).length() > 43.0)
+            .all(|pillar| position.offset(*pillar).length() > combat::PILLAR_RADIUS)
 }
 
-fn move_actor(mut position: Point, direction: Point, step: f32, pillars: &[Point; 2]) -> Point {
+fn move_actor(mut position: Point, direction: Point, step: f32, pillars: &[Point]) -> Point {
     let horizontal = position.travel(Point(direction.0, 0.0), step);
     if inside(horizontal, pillars) {
         position = horizontal;
@@ -433,6 +432,7 @@ pub extern "C" fn value(field: u32) -> f32 {
         18 => game.defeated as f32,
         19 => f32::from(u8::from(game.dash.active())),
         20 => game.hostile_shots.len() as f32,
+        21 => game.pillars.len() as f32,
         _ => 0.0,
     })
 }
@@ -462,6 +462,7 @@ pub extern "C" fn entity(group: u32, index: usize, field: u32) -> f32 {
                 5 => enemy.target.1,
                 7 => enemy.attack.into(),
                 8 => f32::from(u8::from(enemy.second_phase())),
+                9 => enemy.knockback.length(),
                 _ => enemy.health,
             }
         }
@@ -480,7 +481,7 @@ pub extern "C" fn entity(group: u32, index: usize, field: u32) -> f32 {
         }
         4 => game.hostile_shots[index].value(field),
         _ => {
-            let pillar = PILLARS[game.layout][index];
+            let pillar = game.pillars[index];
             [pillar.0, pillar.1][field as usize]
         }
     })
@@ -526,16 +527,21 @@ mod tests {
         assert_eq!(game.reward_option(0), 0);
         game.update(0.01, Point::default(), Point::default());
         assert_eq!(game.room, 0);
-        game.update(0.06, Point(-1.0, 0.0), Point::default());
-        game.update(0.02, Point(1.0, 0.0), Point::default());
+        for _ in 0..8 {
+            game.update(0.02, Point(-1.0, 0.0), Point::default());
+        }
+        assert!(!game.at_exit());
+        for _ in 0..20 {
+            game.update(0.02, Point(1.0, 0.0), Point::default());
+        }
         assert_eq!(game.room, 1);
-        game.enter(3);
+        game.enter(MID_WARDEN);
         assert_eq!(game.enemies[0].kind, 2);
         game.enemies[0].health = 0.0;
         game.update(0.01, Point::default(), Point::default());
         assert_eq!(game.state, 0);
         assert_ne!(game.reward_option(0), 0);
-        game.enter(6);
+        game.enter(CROWN_WARDEN);
         assert_eq!(game.enemies[0].kind, 3);
         game.enemies[0].health = 0.0;
         game.update(0.01, Point::default(), Point::default());
@@ -545,13 +551,32 @@ mod tests {
 
     #[test]
     fn seed_repeats_a_full_run_of_distinct_chambers() {
-        fn clear_run(seed: u32) -> Vec<(f32, f32, f32, [u32; 3])> {
+        #[derive(Debug, PartialEq)]
+        struct ChamberSnapshot {
+            layout: u32,
+            pillars: Vec<(f32, f32)>,
+            enemies: Vec<(f32, f32, f32)>,
+            rewards: [u32; 3],
+        }
+
+        fn clear_run(seed: u32) -> Vec<ChamberSnapshot> {
             restart_seeded(seed, 0);
-            assert_eq!(value(13), 7.0);
+            assert_eq!(value(13), 9.0);
             let mut route = Vec::new();
-            for room in 0..7 {
+            for room in 0..ROOM_COUNT {
                 assert_eq!(value(0), room as f32);
-                let chamber = (value(14), entity(0, 0, 0), entity(0, 0, 1));
+                let pillars = (0..value(21) as usize)
+                    .map(|index| (entity(3, index, 0), entity(3, index, 1)))
+                    .collect();
+                let enemies = (0..value(9) as usize)
+                    .map(|index| {
+                        (
+                            entity(0, index, 0),
+                            entity(0, index, 1),
+                            entity(0, index, 2),
+                        )
+                    })
+                    .collect();
                 RUN.with_borrow_mut(|game| {
                     for enemy in &mut game.enemies {
                         enemy.health = 0.0;
@@ -559,15 +584,19 @@ mod tests {
                     game.player = Point(928.0, 300.0);
                 });
                 tick(0.01, 0.0, 0.0, 0.0, 0.0);
-                let rewards = [reward_option(0), reward_option(1), reward_option(2)];
-                route.push((chamber.0, chamber.1, chamber.2, rewards));
-                if room != 6 {
+                route.push(ChamberSnapshot {
+                    layout: value(14) as u32,
+                    pillars,
+                    enemies,
+                    rewards: [reward_option(0), reward_option(1), reward_option(2)],
+                });
+                if room != CROWN_WARDEN {
                     choose_reward(0);
-                    tick(0.01, 1.0, 0.0, 0.0, 0.0);
+                    walk_through_exit(room);
                 }
             }
             assert_eq!(value(7), 2.0);
-            assert_eq!(value(18), 18.0);
+            assert_eq!(value(18), 27.0);
             route
         }
 
@@ -576,11 +605,16 @@ mod tests {
             assert!(
                 route[..index]
                     .iter()
-                    .all(|previous| previous.0 != chamber.0)
+                    .all(|previous| previous.layout != chamber.layout)
             );
         }
         assert_eq!(clear_run(2048), route);
-        assert_ne!(clear_run(61803), route);
+        let other_route = clear_run(61803);
+        assert!(route.iter().any(|chamber| {
+            other_route
+                .iter()
+                .any(|other| other.layout == chamber.layout && other.pillars != chamber.pillars)
+        }));
     }
 
     #[test]
@@ -618,7 +652,7 @@ mod tests {
                 });
                 tick(0.01, 0.0, 0.0, 0.0, 0.0);
                 choose_reward(0);
-                tick(0.01, 1.0, 0.0, 0.0, 0.0);
+                walk_through_exit(0);
                 assert_eq!(value(0), 1.0);
                 assert_eq!(value(9), 3.0);
                 let kinds = [entity(0, 0, 2), entity(0, 1, 2), entity(0, 2, 2)];
@@ -628,5 +662,42 @@ mod tests {
             .collect();
         assert!(ranged_counts.contains(&1));
         assert!(ranged_counts.contains(&2));
+    }
+
+    #[test]
+    fn generated_chambers_keep_entrances_spawns_and_exits_clear() {
+        let layouts = [2, 3, 3, 4, 1, 4, 4, 5, 1];
+        for seed in 0..64 {
+            let mut game = Game::seeded(seed, 0);
+            for (room, enemy_count) in layouts.into_iter().enumerate() {
+                game.enter(room);
+                assert_eq!(game.enemies.len(), enemy_count);
+                assert!(inside(START, &game.pillars));
+                assert!(inside(Point(940.0, 300.0), &game.pillars));
+                assert!(
+                    game.enemies
+                        .iter()
+                        .all(|enemy| inside(enemy.position, &game.pillars))
+                );
+                for (index, pillar) in game.pillars.iter().enumerate() {
+                    assert!(
+                        game.pillars[..index]
+                            .iter()
+                            .all(|other| pillar.offset(*other).length()
+                                > 2.0 * combat::PILLAR_RADIUS)
+                    );
+                }
+            }
+        }
+    }
+
+    fn walk_through_exit(room: usize) {
+        for _ in 0..10 {
+            tick(0.02, 1.0, 0.0, 0.0, 0.0);
+            if value(0) as usize != room {
+                return;
+            }
+        }
+        panic!("open east gate did not advance to the next chamber");
     }
 }

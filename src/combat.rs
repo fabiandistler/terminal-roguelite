@@ -3,6 +3,7 @@ use super::*;
 const DASH_DURATION: f32 = 0.15;
 const DASH_RECOVERY: f32 = 0.58;
 const DASH_SPEED: f32 = 800.0;
+pub(super) const PILLAR_RADIUS: f32 = 43.0;
 
 #[derive(Default)]
 pub(super) struct Dash {
@@ -53,20 +54,29 @@ pub extern "C" fn dodge(move_x: f32, move_y: f32) {
 
 impl Game {
     pub(super) fn advance_movement(&mut self, dt: f32, movement: Point) {
-        let pillars = &PILLARS[self.layout];
         let dodge_time = dt.min(self.dash.remaining);
-        let speed = [233.0, 189.0, 286.0, 213.0][self.parts[2]] + self.relics.speed;
         if dodge_time > 0.0 {
+            let origin = self.player;
             self.player = move_actor(
                 self.player,
                 self.dash.direction,
                 DASH_SPEED * dodge_time,
-                pillars,
+                &self.pillars,
             );
+            self.bash_enemies(origin);
         }
         let walk_time = dt - dodge_time;
         if walk_time > 0.0 {
-            self.player = move_actor(self.player, movement.unit(), speed * walk_time, pillars);
+            let speed = [233.0, 189.0, 286.0, 213.0][self.parts[2]] + self.relics.speed;
+            let input = movement.unit();
+            let desired = Point::default().travel(input, speed);
+            let handling = if input.length() > 0.0 { 26.0 } else { 18.0 };
+            self.velocity = self.velocity.travel(
+                desired.offset(self.velocity),
+                1.0 - (-handling * walk_time).exp(),
+            );
+            self.player =
+                move_with_velocity(self.player, &mut self.velocity, walk_time, &self.pillars);
         }
         self.dash.remaining = (self.dash.remaining - dt).max(0.0);
         self.dash.recovery = (self.dash.recovery - dt).max(0.0);
@@ -79,11 +89,15 @@ impl Game {
         let cadence = [1.0, 1.13, 0.79, 1.04][self.parts[1]];
         self.cooldown = cadence * self.relics.haste * if self.ranged { 0.25 } else { 0.37 };
         if self.ranged {
-            self.shots.push(Shot {
-                position: self.player.travel(self.aim, 23.0),
+            let mut shot = Shot {
+                position: self.player,
                 direction: self.aim,
                 life: 0.78,
-            });
+                bounced: false,
+            };
+            if shot.advance(23.0, &self.pillars) {
+                self.shots.push(shot);
+            }
         } else {
             self.strike = 0.17;
             for enemy in &mut self.enemies {
@@ -91,8 +105,8 @@ impl Game {
                 let heading = delta.unit();
                 if delta.length() < 112.0 && self.aim.0 * heading.0 + self.aim.1 * heading.1 > 0.42
                 {
-                    enemy.health -=
-                        23.0 + [0.0, 8.0, -3.0, 5.0][self.parts[1]] + self.relics.attack;
+                    let damage = 23.0 + [0.0, 8.0, -3.0, 5.0][self.parts[1]] + self.relics.attack;
+                    enemy.take_hit(heading, damage, 450.0);
                 }
             }
         }
@@ -101,16 +115,16 @@ impl Game {
     pub(super) fn advance_shots(&mut self, dt: f32) {
         for shot in &mut self.shots {
             shot.life -= dt;
-            shot.position = shot.position.travel(shot.direction, 570.0 * dt);
-            if shot.life <= 0.0 || !inside(shot.position, &PILLARS[self.layout]) {
+            if shot.life <= 0.0 || !shot.advance(570.0 * dt, &self.pillars) {
                 shot.life = 0.0;
                 continue;
             }
             for enemy in &mut self.enemies {
                 let radius = if enemy.kind >= 2 { 38.0 } else { 25.0 };
                 if enemy.health > 0.0 && enemy.position.offset(shot.position).length() < radius {
-                    enemy.health -=
+                    let damage =
                         11.0 + [0.0, 4.0, -2.0, 3.0][self.parts[1]] + self.relics.attack * 0.5;
+                    enemy.take_hit(shot.direction, damage, 145.0);
                     shot.life = 0.0;
                     break;
                 }
@@ -120,7 +134,7 @@ impl Game {
     }
 
     pub(super) fn advance_enemies(&mut self, dt: f32) {
-        let pillars = &PILLARS[self.layout];
+        let pillars = &self.pillars;
         let mut damage: f32 = 0.0;
         for enemy in self.enemies.iter_mut().filter(|enemy| enemy.health > 0.0) {
             damage = damage.max(enemy.advance(dt, self.player, pillars, &mut self.hostile_shots));
@@ -129,7 +143,7 @@ impl Game {
     }
 
     pub(super) fn advance_hostile_shots(&mut self, dt: f32) {
-        let pillars = &PILLARS[self.layout];
+        let pillars = &self.pillars;
         let vulnerable = !self.dash.active() && self.invulnerable == 0.0;
         let mut damage: f32 = 0.0;
         self.hostile_shots.retain_mut(|shot| {
@@ -157,6 +171,10 @@ impl Game {
             self.aim
         };
         let recovery = DASH_RECOVERY * self.dash_recharge;
+        self.velocity = Point::default();
+        for enemy in &mut self.enemies {
+            enemy.hit_by_dash = false;
+        }
         self.dash = Dash {
             direction,
             remaining: DASH_DURATION,
@@ -165,12 +183,77 @@ impl Game {
         };
     }
 
+    fn bash_enemies(&mut self, origin: Point) {
+        let path = self.player.offset(origin);
+        let length = path.length();
+        if length == 0.0 {
+            return;
+        }
+        let heading = path.unit();
+        for enemy in self
+            .enemies
+            .iter_mut()
+            .filter(|enemy| enemy.health > 0.0 && !enemy.hit_by_dash)
+        {
+            let delta = enemy.position.offset(origin);
+            let projected = delta.0 * heading.0 + delta.1 * heading.1;
+            let nearest = origin.travel(heading, projected.clamp(0.0, length));
+            let reach = if enemy.kind >= 2 { 50.0 } else { 39.0 };
+            if enemy.position.offset(nearest).length() < reach {
+                enemy.hit_by_dash = true;
+                enemy.take_hit(heading, 12.0, 560.0);
+                if enemy.kind < 2 {
+                    enemy.windup = 0.0;
+                    enemy.attack = 0;
+                }
+            }
+        }
+    }
+
     fn receive_damage(&mut self, damage: f32) {
         if damage > 0.0 && !self.dash.active() && self.invulnerable == 0.0 {
             let armor = [0.0, 5.0, -2.0, 3.0][self.parts[0]];
             self.health = (self.health - (damage - armor - self.relics.guard).max(1.0)).max(0.0);
             self.invulnerable = 0.43;
         }
+    }
+}
+
+impl Shot {
+    fn advance(&mut self, mut distance: f32, pillars: &[Point]) -> bool {
+        while let Some((contact, pillar)) = self.first_pillar_hit(distance, pillars) {
+            if self.bounced {
+                return false;
+            }
+            self.bounced = true;
+            self.position = self.position.travel(self.direction, contact);
+            let normal = self.position.offset(pillar).unit();
+            let approach = self.direction.0 * normal.0 + self.direction.1 * normal.1;
+            self.direction = self.direction.travel(normal, -2.0 * approach).unit();
+            self.position = self.position.travel(normal, 0.01);
+            distance -= contact;
+        }
+        self.position = self.position.travel(self.direction, distance);
+        inside(self.position, pillars)
+    }
+
+    fn first_pillar_hit(&self, distance: f32, pillars: &[Point]) -> Option<(f32, Point)> {
+        pillars
+            .iter()
+            .filter_map(|&pillar| {
+                let delta = pillar.offset(self.position);
+                let along = delta.0 * self.direction.0 + delta.1 * self.direction.1;
+                let across = delta.0 * self.direction.1 - delta.1 * self.direction.0;
+                let half_chord_squared = PILLAR_RADIUS.powi(2) - across.powi(2);
+                if half_chord_squared <= 0.0 {
+                    return None;
+                }
+                let contact = along - half_chord_squared.sqrt();
+                (0.0..=distance)
+                    .contains(&contact)
+                    .then_some((contact, pillar))
+            })
+            .min_by(|left, right| left.0.total_cmp(&right.0))
     }
 }
 
@@ -194,10 +277,13 @@ impl Enemy {
         &mut self,
         dt: f32,
         player: Point,
-        pillars: &[Point; 2],
+        pillars: &[Point],
         shots: &mut Vec<HostileShot>,
     ) -> f32 {
         self.cooldown -= dt;
+        let recoiling = self.knockback.length() > 75.0;
+        self.position = move_with_velocity(self.position, &mut self.knockback, dt, pillars);
+        self.knockback = Point::default().travel(self.knockback, (-10.0 * dt).exp());
         if self.windup > 0.0 {
             self.windup = (self.windup - dt).max(0.0);
             return if self.windup == 0.0 {
@@ -205,6 +291,9 @@ impl Enemy {
             } else {
                 0.0
             };
+        }
+        if recoiling {
+            return 0.0;
         }
 
         let delta = player.offset(self.position);
@@ -292,7 +381,7 @@ impl Enemy {
         }));
     }
 
-    fn advance_position(&mut self, dt: f32, delta: Point, pillars: &[Point; 2]) {
+    fn advance_position(&mut self, dt: f32, delta: Point, pillars: &[Point]) {
         let distance = delta.length();
         let heading = delta.unit();
         let heading = match self.kind {
@@ -302,6 +391,7 @@ impl Enemy {
             2 | 3 if distance <= 75.0 => return,
             _ => heading,
         };
+        let heading = self.avoid_pillars(heading, pillars);
         let step = [106.0, 112.0, 89.0, 97.0][usize::from(self.kind)] * dt;
         let next = move_actor(self.position, heading, step, pillars);
         self.position = if next.offset(self.position).length() < step * 0.1 {
@@ -310,6 +400,52 @@ impl Enemy {
             next
         };
     }
+
+    fn avoid_pillars(&self, heading: Point, pillars: &[Point]) -> Point {
+        let sideways = Point(-heading.1, heading.0);
+        let obstruction = pillars
+            .iter()
+            .filter_map(|pillar| {
+                let delta = pillar.offset(self.position);
+                let forward = delta.0 * heading.0 + delta.1 * heading.1;
+                let across = delta.0 * sideways.0 + delta.1 * sideways.1;
+                ((0.0..75.0).contains(&forward) && across.abs() < 51.0).then_some((forward, across))
+            })
+            .min_by(|left, right| left.0.total_cmp(&right.0));
+
+        match obstruction {
+            Some((_, across)) => {
+                let side = if across > 0.0 { -1.0 } else { 1.0 };
+                let preferred = heading.travel(sideways, side * 1.8).unit();
+                if inside(self.position.travel(preferred, 8.0), pillars) {
+                    preferred
+                } else {
+                    heading.travel(sideways, -side * 1.8).unit()
+                }
+            }
+            None => heading,
+        }
+    }
+
+    fn take_hit(&mut self, direction: Point, damage: f32, impulse: f32) {
+        let mobility = [1.0, 1.0, 0.24, 0.16][usize::from(self.kind)];
+        self.health -= damage;
+        self.knockback = Point::default().travel(direction, impulse * mobility);
+    }
+}
+
+fn move_with_velocity(position: Point, velocity: &mut Point, dt: f32, pillars: &[Point]) -> Point {
+    if dt == 0.0 {
+        return position;
+    }
+    let next = move_actor(position, *velocity, dt, pillars);
+    if next.0 == position.0 {
+        velocity.0 = 0.0;
+    }
+    if next.1 == position.1 {
+        velocity.1 = 0.0;
+    }
+    next
 }
 
 #[cfg(test)]
@@ -331,6 +467,106 @@ mod tests {
         tick_for(0.60);
         dodge(-1.0, 0.0);
         assert_eq!(value(19), 1.0);
+    }
+
+    #[test]
+    fn dash_bashes_an_enemy_once_and_sends_it_sliding() {
+        encounter(0, 38.0, Point(225.0, 100.0));
+        dodge(1.0, 0.0);
+        tick_for(0.06);
+        assert_eq!(entity(0, 0, 6), 26.0);
+
+        tick_for(0.09);
+        assert_eq!(entity(0, 0, 6), 26.0);
+        assert!(entity(0, 0, 0) > 335.0);
+    }
+
+    #[test]
+    fn a_blade_hit_pushes_a_light_enemy_further_than_a_boss() {
+        encounter(0, 38.0, Point(225.0, 100.0));
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.10);
+        let light_enemy_position = entity(0, 0, 0);
+
+        encounter(3, 230.0, Point(225.0, 100.0));
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.10);
+        let boss_position = entity(0, 0, 0);
+        assert!(boss_position > 302.0);
+        assert!(light_enemy_position > boss_position + 15.0);
+    }
+
+    #[test]
+    fn a_bolt_has_less_push_than_a_blade() {
+        encounter(0, 38.0, Point(225.0, 100.0));
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.10);
+        let blade_position = entity(0, 0, 0);
+
+        encounter(0, 38.0, Point(225.0, 100.0));
+        set_ranged(1);
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.10);
+        let bolt_position = entity(0, 0, 0);
+        assert_eq!(entity(0, 0, 6), 27.0);
+        assert!(bolt_position > 302.0);
+        assert!(blade_position > bolt_position + 12.0);
+    }
+
+    #[test]
+    fn a_bolt_reflects_off_a_pillar_and_hits_an_enemy_behind_the_player() {
+        encounter(0, 38.0, Point(200.0, 100.0));
+        RUN.with_borrow_mut(|game| {
+            game.enemies[0].position = Point(100.0, 100.0);
+            game.pillars.push(Point(280.0, 100.0));
+        });
+        set_ranged(1);
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.04);
+        assert_eq!(value(10), 1.0);
+        assert!(entity(1, 0, 2) < -0.99);
+        tick_for(0.20);
+        assert_eq!(entity(0, 0, 6), 27.0);
+    }
+
+    #[test]
+    fn a_glancing_bolt_uses_the_pillar_normal_and_expires_at_the_next_pillar() {
+        encounter(0, 38.0, Point(200.0, 130.0));
+        RUN.with_borrow_mut(|game| {
+            game.pillars
+                .extend([Point(280.0, 160.0), Point(245.0, 52.0)]);
+        });
+        set_ranged(1);
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        tick_for(0.04);
+        assert_eq!(value(10), 1.0);
+        assert!(entity(1, 0, 3) < -0.9);
+        tick_for(0.06);
+        assert_eq!(value(10), 0.0);
+    }
+
+    #[test]
+    fn releasing_movement_keeps_a_brief_momentum() {
+        restart();
+        tick(0.03, 0.0, 1.0, 0.0, 0.0);
+        let position_at_release = value(2);
+        tick_for(0.10);
+        assert!(value(2) > position_at_release + 2.0);
+        let position_after_braking = value(2);
+        tick_for(0.60);
+        assert!(value(2) < position_after_braking + 2.0);
+    }
+
+    #[test]
+    fn pursuing_enemy_steers_around_a_pillar() {
+        encounter(0, 38.0, Point(220.0, 300.0));
+        RUN.with_borrow_mut(|game| {
+            game.enemies[0].position = Point(570.0, 300.0);
+            game.pillars.push(Point(450.0, 300.0));
+        });
+
+        tick_for(3.0);
+        assert!(entity(0, 0, 0) < 410.0);
     }
 
     #[test]
@@ -395,6 +631,7 @@ mod tests {
         restart();
         RUN.with_borrow_mut(|game| {
             game.player = player;
+            game.pillars.clear();
             game.enemies = vec![Enemy {
                 health,
                 cooldown: 0.0,

@@ -36,6 +36,7 @@ canvas:focus { outline: none; }
 .location > div { background: #141412ed; padding: 6px 10px; border: 1px solid #706048; border-radius: 3px; }
 .location small { display: block; color: var(--gold); text-transform: uppercase; letter-spacing: .13em; font-size: .62rem; }
 .location strong { display: block; font-family: Georgia, serif; font-size: clamp(.85rem, 2vw, 1.2rem); }
+#formation { display: block; color: var(--muted); font-size: .67rem; }
 #encounter { color: var(--accent); font-size: .76rem; }
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; overscroll-behavior: contain; padding: 12px; background: radial-gradient(ellipse at 42% 40%, #191813bc, #10120ee8); text-align: center; }
 .scene { width: min(100%, 590px); padding: clamp(7px, 2vw, 20px); }
