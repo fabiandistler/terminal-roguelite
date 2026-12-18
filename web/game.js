@@ -41,7 +41,16 @@ const relics = [
   ['Quickening', '12% shorter attack cooldown'],
 ];
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const ironLegHint = 'Dash into a pillar to release a shockwave';
+const combatEvent = {ram: 1, pillar: 2, plate: 3, shockwave: 4};
+const combatSounds = {
+  [combatEvent.ram]: ['triangle', 165, 55, .13, .15],
+  [combatEvent.pillar]: ['sawtooth', 89, 39, .21, .075],
+  [combatEvent.plate]: ['square', 750, 170, .11, .049],
+  [combatEvent.shockwave]: ['sine', 225, 46, .39, .2],
+};
 let engine, atlas, backdrop;
+let audio;
 let screen = 'launch';
 let legacy = loadLegacy();
 let boonId = 0;
@@ -56,12 +65,15 @@ let wake = [];
 let wallHit = null;
 let wallContact = false;
 let previousPieces = 0;
+let shockwaveStatus = '';
+let combatEffects = [];
 
 const state = {
   room: 0, x: 1, y: 2, hp: 3, aimX: 4, aimY: 5, slash: 6, end: 7,
   enemies: 9, shots: 10, loot: 11, hurt: 12, totalRooms: 13, layout: 14, maxHp: 15,
   dash: 16, reward: 17, kills: 18, dashing: 19, enemyShots: 20, pillars: 21,
   shell: 22, shellCapacity: 23, scale: 24, fragments: 25, armor: 26, blade: 27, speed: 28, ram: 29,
+  combatEvents: 30,
 };
 
 function loadImage(path) {
@@ -192,10 +204,13 @@ byId('dash').addEventListener('click', () => {
 });
 byId('pause').addEventListener('click', togglePause);
 byId('start').addEventListener('click', () => {
+  unlockAudio();
   if (screen !== 'pause') {
     engine.restart_seeded(crypto.getRandomValues(new Uint32Array(1))[0], boonId);
     clearMotion();
     previousPieces = 0;
+    shockwaveStatus = '';
+    byId('shockwave-status').textContent = '';
     byId('forge-message').textContent = '';
     setMode(0);
   }
@@ -235,7 +250,10 @@ function showScreen(next, kicker, title, message, action, focus = true) {
 }
 
 function togglePause() {
-  if (screen === 'pause') resume();
+  if (screen === 'pause') {
+    unlockAudio();
+    resume();
+  }
   else if (screen === 'play') showScreen('pause', 'Descent suspended', 'Paused', 'Take a breath.', 'Resume descent');
 }
 
@@ -347,7 +365,8 @@ function updateEquip() {
   }
   const bonus = plateBonuses[part][material];
   const plateEffect = [`+${bonus} armor`, `+${bonus} Blade, +${bonus / 2} Bolt, +7 reach`, `+${bonus} speed`][part];
-  const addPlate = full ? 'All 3 plate slots filled' : `Add plate · ${plateCapacity[material]} shell HP, ${plateEffect}, +1.5 ram damage`;
+  const shockwave = part === 2 && material === 1 ? `. ${ironLegHint}` : '';
+  const addPlate = full ? 'All 3 plate slots filled' : `Add plate · ${plateCapacity[material]} shell HP, ${plateEffect}, +1.5 ram damage${shockwave}`;
   byId('effect').textContent = `${addPlate}. Reforge · ${partEffects[part][material]}.`;
 }
 
@@ -361,6 +380,12 @@ function readPlates() {
 }
 
 function updateHud(value, plates) {
+  const ironLegs = plates[2].some(plate => plate.material === 1);
+  const nextShockwave = ironLegs ? 'Pillar shockwave equipped' : shockwaveStatus && 'Pillar shockwave lost';
+  if (nextShockwave !== shockwaveStatus) {
+    shockwaveStatus = nextShockwave;
+    byId('shockwave-status').textContent = shockwaveStatus;
+  }
   const room = value(state.room);
   const layout = value(state.layout);
   const enemies = value(state.enemies);
@@ -415,7 +440,8 @@ function updateHud(value, plates) {
     const label = document.createElement('b');
     label.textContent = `${parts[index]} · ${materials[material]}`;
     const effect = document.createElement('span');
-    effect.textContent = partEffects[index][material];
+    effect.textContent = index === 2 && ironLegs
+      ? `${partEffects[index][material]}. ${ironLegHint}.` : partEffects[index][material];
     const layers = document.createElement('div');
     layers.className = 'plate-row';
     for (const plate of plates[index]) {
@@ -458,6 +484,7 @@ function frame(now) {
     engine.tick(dt, ...move, ...aim);
     if (room !== value(state.room)) clearMotion();
     else updateMotion(value, x, y, dashing, dt);
+    updateCombatEffects(dt);
     const end = value(state.end);
     if (end) finishRun(end);
     else if (value(state.reward)) showRewards();
@@ -473,6 +500,46 @@ function clearMotion() {
   playerLean = 0;
   wallHit = null;
   wallContact = false;
+  combatEffects = [];
+}
+
+function unlockAudio() {
+  const Audio = window.AudioContext ?? window.webkitAudioContext;
+  if (!Audio) return;
+  audio ??= new Audio();
+  if (audio.state !== 'running') audio.resume().catch(() => {});
+}
+
+function playCombatSound([type, pitch, low, duration, volume]) {
+  if (audio?.state !== 'running') return;
+  const now = audio.currentTime;
+  const oscillator = audio.createOscillator();
+  const envelope = audio.createGain();
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(pitch, now);
+  oscillator.frequency.exponentialRampToValueAtTime(low, now + duration);
+  envelope.gain.setValueAtTime(.001, now);
+  envelope.gain.exponentialRampToValueAtTime(volume, now + .008);
+  envelope.gain.exponentialRampToValueAtTime(.001, now + duration);
+  oscillator.connect(envelope);
+  envelope.connect(audio.destination);
+  oscillator.start(now);
+  oscillator.stop(now + duration);
+}
+
+function updateCombatEffects(dt) {
+  combatEffects = combatEffects.filter(effect => (effect.life -= dt) > 0);
+  const {value, entity} = engine;
+  const sounds = new Set();
+  for (let index = 0; index < value(state.combatEvents); index++) {
+    const kind = entity(6, index, 0);
+    if (!combatSounds[kind]) continue;
+    const x = entity(6, index, 1), y = entity(6, index, 2), detail = entity(6, index, 3);
+    const duration = kind === combatEvent.shockwave ? .42 : kind === combatEvent.pillar ? .31 : .2;
+    combatEffects.push({kind, x, y, detail, life: duration, duration});
+    sounds.add(kind);
+  }
+  for (const kind of sounds) playCombatSound(combatSounds[kind]);
 }
 
 function updateMotion(value, previousX, previousY, dashing, dt) {
@@ -576,6 +643,7 @@ function draw(value, time, plates) {
     const kind = entity(0, index, 2), windup = entity(0, index, 3);
     const hp = entity(0, index, 6);
     const impact = Math.min(1, entity(0, index, 9) / (kind >= 2 ? 80 : 320));
+    const staggered = entity(0, index, 10) > 0;
     const phase = kind >= 2 && entity(0, index, 8);
     if (windup > 0) {
       const targetX = entity(0, index, 4), targetY = entity(0, index, 5);
@@ -599,6 +667,13 @@ function draw(value, time, plates) {
         impact > .24 ? `${filter === 'none' ? '' : filter} brightness(${1 + .85 * impact})` : filter);
       if (kind >= 2) paintBossHealth(x, Math.max(70, y - size * .82), hp, kind, phase);
       if (impact > .14) paintImpact(x, y - size * .42, impact, '#ffd699');
+      if (staggered) {
+        ctx.fillStyle = '#fff0bd';
+        ctx.font = 'bold 19px system-ui';
+        ctx.textAlign = 'center';
+        ctx.fillText('✦ ✧ ✦', x, y - size * .72);
+        ctx.textAlign = 'start';
+      }
     }]);
   }
   for (let index = 0; index < value(state.loot); index++) {
@@ -636,8 +711,35 @@ function draw(value, time, plates) {
 
   paintFragments(entity, value(state.fragments));
   if (wallHit) paintImpact(wallHit.x, wallHit.y + 5, wallHit.life / .2, '#c6fff0');
+  paintCombatEffects();
   paintProjectiles(entity, 1, value(state.shots), ['#70ffefb0', '#8bf7edbd', '#d7fff1']);
   paintProjectiles(entity, 4, value(state.enemyShots), ['#fa5b36c4', '#ff8b67', '#fff0bd']);
+}
+
+function paintCombatEffects() {
+  for (const {kind, x, y, detail, life, duration} of combatEffects) {
+    const strength = life / duration;
+    if (kind === combatEvent.ram) {
+      paintImpact(x, y - 20, strength, '#9dfff0');
+    } else if (kind === combatEvent.pillar) {
+      ctx.save();
+      ctx.globalAlpha = strength * .7;
+      disc(x, y, 35, '#f2b86238', .68, '#ffb765');
+      ctx.restore();
+      paintImpact(x, y - 12, strength, '#ffc075');
+    } else if (kind === combatEvent.plate) {
+      paintImpact(x, y - 18, strength, materialColors[detail]);
+    } else if (kind === combatEvent.shockwave) {
+      const radius = detail * (motion.matches ? 1 : .16 + .84 * (1 - strength));
+      ctx.save();
+      ctx.globalAlpha = Math.min(.95, strength * 1.6);
+      ctx.lineWidth = 3;
+      disc(x, y, radius, '#79d9ff22', 1, '#b9edff');
+      ctx.lineWidth = 1;
+      disc(x, y, radius * .85, '#0000', 1, '#82dcffab');
+      ctx.restore();
+    }
+  }
 }
 
 function paintGolem(x, y, scale, facing, plates) {

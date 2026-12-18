@@ -45,6 +45,8 @@ struct Enemy {
     position: Point,
     knockback: Point,
     hit_by_dash: bool,
+    rammed: bool,
+    stagger: f32,
     health: f32,
     kind: u8,
     windup: f32,
@@ -60,6 +62,8 @@ impl Enemy {
             position,
             knockback: Point::default(),
             hit_by_dash: false,
+            rammed: false,
+            stagger: 0.0,
             health: [38.0, 21.0, 155.0, 230.0][usize::from(kind)],
             kind,
             windup: 0.0,
@@ -103,6 +107,7 @@ struct Game {
     defeated: u32,
     shots: Vec<Shot>,
     hostile_shots: Vec<combat::HostileShot>,
+    combat_events: Vec<combat::CombatEvent>,
     loot: Vec<(Point, usize)>,
     relics: Relics,
     rewards: Option<[Reward; 3]>,
@@ -144,6 +149,7 @@ impl Game {
             defeated: 0,
             shots: Vec::new(),
             hostile_shots: Vec::new(),
+            combat_events: Vec::new(),
             loot: Vec::new(),
             relics: Relics {
                 attack: if boon == 2 { 5.0 } else { 0.0 },
@@ -206,6 +212,7 @@ impl Game {
     }
 
     fn update(&mut self, dt: f32, movement: Point, aim: Point) {
+        self.combat_events.clear();
         if self.state != 0 || self.reward_pending {
             return;
         }
@@ -361,23 +368,41 @@ impl RunRandom {
 }
 
 fn inside(position: Point, pillars: &[Point]) -> bool {
-    (37.0..=WIDTH - 37.0).contains(&position.0)
-        && (51.0..=HEIGHT - 45.0).contains(&position.1)
-        && pillars
-            .iter()
-            .all(|pillar| position.offset(*pillar).length() > combat::PILLAR_RADIUS)
+    inside_bounds(position) && !pillar_blocks(position, pillars)
 }
 
-fn move_actor(mut position: Point, direction: Point, step: f32, pillars: &[Point]) -> Point {
-    let horizontal = position.travel(Point(direction.0, 0.0), step);
-    if inside(horizontal, pillars) {
-        position = horizontal;
+fn inside_bounds(position: Point) -> bool {
+    (37.0..=WIDTH - 37.0).contains(&position.0) && (51.0..=HEIGHT - 45.0).contains(&position.1)
+}
+
+fn pillar_blocks(position: Point, pillars: &[Point]) -> bool {
+    pillars
+        .iter()
+        .any(|pillar| position.offset(*pillar).length() <= combat::PILLAR_RADIUS)
+}
+
+fn move_actor(position: Point, direction: Point, step: f32, pillars: &[Point]) -> Point {
+    move_actor_with_contact(position, direction, step, pillars).0
+}
+
+fn move_actor_with_contact(
+    mut position: Point,
+    direction: Point,
+    step: f32,
+    pillars: &[Point],
+) -> (Point, bool) {
+    let mut pillar_contact = false;
+    for axis in [Point(direction.0, 0.0), Point(0.0, direction.1)] {
+        let candidate = position.travel(axis, step);
+        if inside_bounds(candidate) {
+            if pillar_blocks(candidate, pillars) {
+                pillar_contact = true;
+            } else {
+                position = candidate;
+            }
+        }
     }
-    let vertical = position.travel(Point(0.0, direction.1), step);
-    if inside(vertical, pillars) {
-        position = vertical;
-    }
-    position
+    (position, pillar_contact)
 }
 
 thread_local! {
@@ -473,6 +498,7 @@ pub extern "C" fn value(field: u32) -> f32 {
         27 => game.golem.strike_bonus(),
         28 => game.golem.speed_bonus(),
         29 => game.golem.ram_bonus(),
+        30 => game.combat_events.len() as f32,
         _ => 0.0,
     })
 }
@@ -503,6 +529,7 @@ pub extern "C" fn entity(group: u32, index: usize, field: u32) -> f32 {
                 7 => enemy.attack.into(),
                 8 => f32::from(u8::from(enemy.second_phase())),
                 9 => enemy.knockback.length(),
+                10 => enemy.stagger,
                 _ => enemy.health,
             }
         }
@@ -521,6 +548,7 @@ pub extern "C" fn entity(group: u32, index: usize, field: u32) -> f32 {
         }
         4 => game.hostile_shots[index].value(field),
         5 => game.golem.fragment(index, field),
+        6 => game.combat_events[index].value(field),
         _ => {
             let pillar = game.pillars[index];
             [pillar.0, pillar.1][field as usize]

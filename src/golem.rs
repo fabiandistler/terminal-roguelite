@@ -5,6 +5,7 @@ const ARMOR: [f32; 4] = [1.0, 2.0, 1.0, 2.0];
 const STRIKE: [f32; 4] = [2.0, 4.0, 2.0, 3.0];
 const SPEED: [f32; 4] = [7.0, 5.0, 12.0, 6.0];
 const LAYER_LIMIT: usize = 3;
+const IRON: usize = 1;
 const FRAGMENT_LIFETIME: f32 = 0.8;
 
 pub(super) struct Golem {
@@ -44,20 +45,25 @@ impl Golem {
         true
     }
 
-    pub(super) fn absorb(&mut self, damage: f32, position: Point, facing: Point) -> f32 {
+    pub(super) fn absorb(
+        &mut self,
+        damage: f32,
+        position: Point,
+        facing: Point,
+    ) -> (f32, Option<(Point, usize)>) {
         let slot_count = self.plates.len();
         let Some(slot) = (0..slot_count)
             .map(|offset| (self.next_hit_slot + offset) % slot_count)
             .find(|&slot| !self.plates[slot].is_empty())
         else {
-            return damage;
+            return (damage, None);
         };
         self.next_hit_slot = (slot + 1) % slot_count;
         let layers = &mut self.plates[slot];
         let outermost = layers.last_mut().expect("selected slot has a plate");
         if outermost.health > damage {
             outermost.health -= damage;
-            return 0.0;
+            return (0.0, None);
         }
         let overflow = damage - outermost.health;
         let material = outermost.material;
@@ -68,14 +74,15 @@ impl Golem {
             1 => sideways,
             _ => sideways.travel(facing, -0.8).unit(),
         };
+        let position = position.travel(direction, 20.0);
         self.fragments.push(Fragment {
-            position: position.travel(direction, 20.0),
+            position,
             direction,
             material,
             slot,
             age: 0.0,
         });
-        overflow
+        (overflow, Some((position, material)))
     }
 
     pub(super) fn advance_fragments(&mut self, dt: f32) {
@@ -154,6 +161,10 @@ impl Golem {
 
     pub(super) fn speed_bonus(&self) -> f32 {
         self.slot_bonus(2, &SPEED)
+    }
+
+    pub(super) fn has_iron_legs(&self) -> bool {
+        self.plates[2].iter().any(|plate| plate.material == IRON)
     }
 
     pub(super) fn ram_bonus(&self) -> f32 {

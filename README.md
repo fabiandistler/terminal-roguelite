@@ -21,14 +21,17 @@ Open [the game](http://127.0.0.1:8000).
   to pause.
 - On a touch screen, use the left stick to move and the right stick to aim
   and attack. Tap the buttons to switch weapons or dash.
-- Ram enemies with the dash to knock them back and interrupt smaller foes.
-  Blade strikes send enemies sliding. Bolts can ricochet once off stone
-  pillars, so an angled shot can reach an enemy behind cover.
+- Ram a smaller enemy into a stone pillar to stagger it and open it to a
+  follow-up strike. Blade strikes also knock enemies back. Bolts can
+  ricochet once off a pillar to reach enemies behind cover.
 - Pick a reward after clearing a chamber. Salvage glowing fragments and take
   them to the Field Forge before leaving through the east gate. Reforge a
   base part or spend one fragment to add a plate, up to three per body part.
   Torso plates improve armor, arm plates add damage and reach, and leg
   plates add speed. Every plate makes the golem bigger and its ram stronger.
+- Pick up the Iron in The Kiln and forge it as a leg plate. Dash into a
+  pillar to send out a shockwave that damages and pushes nearby enemies.
+  When your last Iron leg plate breaks, the shockwave ability goes with it.
 - Plates absorb hits before they reach the core. A broken plate falls away
   and takes its bonus with it. Rebuild that layer when the forge opens again.
 - Finish a run to earn Embers. Spend them on starting boons for future
