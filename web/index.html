@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1318">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./game.js"></script>
+  <title>Hollow Crown</title>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Hollow Crown</h1>
+      <div class="vitals">
+        <label for="health">Integrity <b id="hp">100</b></label>
+        <progress id="health" max="100" value="100"></progress>
+      </div>
+    </header>
+    <div class="arena">
+      <canvas id="arena" width="1000" height="600" tabindex="0" aria-label="Combat arena"></canvas>
+      <div class="location"><span id="depth">1 / 3</span><strong id="room">The Kiln</strong></div>
+      <div class="overlay" id="overlay">
+        <div>
+          <h2 id="title">Enter the Kiln</h2>
+          <button type="button" id="start" disabled>Loading</button>
+          <p id="message" role="status"></p>
+        </div>
+      </div>
+    </div>
+    <div class="controls">
+      <div id="move" class="stick" aria-label="Move"><i></i><span>Move</span></div>
+      <div class="mode">
+        <button type="button" id="melee" aria-pressed="true">Melee</button>
+        <button type="button" id="ranged" aria-pressed="false">Ranged</button>
+      </div>
+      <div id="aim" class="stick" aria-label="Aim and attack"><i></i><span>Aim</span></div>
+      <p class="keys">WASD move · Arrows or mouse aim and attack · Q switch</p>
+    </div>
+    <section class="workshop" aria-label="Workshop">
+      <div id="parts"></div>
+      <button type="button" id="equip" disabled>Equip</button>
+    </section>
+  </main>
+</body>
+</html>

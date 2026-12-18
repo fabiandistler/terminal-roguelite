@@ -1,49 +1,47 @@
 # Hollow Crown
 
-An original real-time roguelite for the terminal and browser. Guide a clay
-golem through three rooms, rebuild it with what you find, and defeat the Warden.
+An original browser action roguelite. Fight through three chambers, equip
+salvaged materials and defeat the Warden. The Rust simulation runs locally
+in WebAssembly. Each browser tab starts its own run.
 
 ## Play
 
-Install [uv](https://docs.astral.sh/uv/) and run:
+With stable Rust installed through rustup:
 
 ```sh
-uv sync --locked
-uv run terminal-roguelite
-uv run terminal-roguelite-web
+rustup target add wasm32-unknown-unknown
+cargo run --locked
 ```
 
-Open [the game on your computer](http://127.0.0.1:8000) for the web version.
-On an iPhone, use the left stick to move and the right stick to aim and attack.
-Switch between melee and ranged using the buttons in the middle. Both modes are
-available from the start. In the terminal or with a browser keyboard, use WASD
-to move, arrow keys to aim and attack, and Q to switch mode. In the terminal,
-use J/K to choose a body part and material, E to equip, R to restart after a
-run, and X to leave. Terminal input depends on key repeat, so terminals that
-only repeat the last held key may require alternating movement and aim.
+Open [the game](http://127.0.0.1:8000).
 
-Walk over materials to collect them. Once a room is clear, equip a material
-in the workshop. The torso affects armor and maximum health, arms affect
-attack damage and cadence, and legs affect speed. The east gate opens after
-combat. Use `--seed 8` with the terminal command to repeat one layout.
+- Move with WASD. Hold arrow keys to aim and attack, or click and hold in the
+  arena. Press Q to switch between melee and ranged.
+- On a touch screen, use the left stick to move and the right stick to aim
+  and attack. Use the buttons to switch weapons.
+- Walk over loot to collect it. Equip parts after clearing a room, then head
+  through the gate on the east edge. Torso changes armor, arms change attack
+  damage and cadence, and legs change speed.
 
-## Deploy
+For a phone on the same network, run `HOST=0.0.0.0 cargo run --locked` and
+open the computer's LAN address on port 8000. Set `PORT` to use another port.
 
-Build the container and run it behind a hosting platform or HTTPS reverse proxy
-that forwards the original Host header and scheme and supports WebSocket upgrades
-on `/play`. Set `FORWARDED_ALLOW_IPS` to the trusted proxy addresses if the proxy
-connects from outside loopback. Give the player the resulting public HTTPS URL. The process defaults
-to port 8000 and accepts a platform-supplied `PORT`. Set `/health` as the health
-check. Closing the page ends the run.
+## Posit Workbench
+
+Run the game server in one Workbench terminal. In a second terminal in the
+same session, run:
 
 ```sh
-docker build -t hollow-crown .
-docker run --rm -p 8000:8000 hollow-crown
+/usr/lib/rstudio-server/bin/rserver-url -l 8000
 ```
 
-Use a host with a deployment account already set up. Run through an entire game
-from an iPhone in Safari over mobile data before sharing the URL.
+Open the URL it prints in a browser tab. Keep the final slash in the URL so
+the browser resolves the game assets inside the session's proxy path.
 
 ## Checks
 
-`bash ci.sh` runs the tests, lint, formatting and Python type checks.
+```sh
+cargo fmt --check
+cargo test --locked
+cargo build --release --locked
+```

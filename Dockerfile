@@ -1,20 +1,12 @@
-FROM ghcr.io/astral-sh/uv:0.13.4 AS uv
-FROM python:3.14-slim AS build
-COPY --from=uv /uv /usr/local/bin/uv
-ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
+FROM rust:1-bookworm AS build
 WORKDIR /app
-COPY pyproject.toml uv.lock README.md ./
-COPY src/ src/
-RUN uv sync --locked --no-dev --no-editable
+RUN rustup target add wasm32-unknown-unknown
+COPY . .
+RUN cargo test --locked && cargo build --release --locked
 
-FROM build AS test
-COPY ci.sh ./
-COPY tests/ tests/
-RUN bash ci.sh
-
-FROM python:3.14-slim AS runtime
-WORKDIR /app
-COPY --from=build /app/.venv /app/.venv
-USER 65532:65532
+FROM debian:bookworm-slim
+COPY --from=build /app/target/release/hollow-crown /usr/local/bin/hollow-crown
+ENV HOST=0.0.0.0
 EXPOSE 8000
-ENTRYPOINT ["/app/.venv/bin/terminal-roguelite-web", "--host", "0.0.0.0"]
+USER 65534
+ENTRYPOINT ["/usr/local/bin/hollow-crown"]
