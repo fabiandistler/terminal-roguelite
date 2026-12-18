@@ -21,6 +21,7 @@
       <div class="vitals dash-vital">
         <label for="dash-meter">Dash <b id="dash-status">Ready</b></label>
         <progress id="dash-meter" max="1" value="1"></progress>
+        <p id="shockwave-status" role="status"></p>
       </div>
       <button type="button" id="pause" disabled aria-label="Pause run">Pause <kbd>Esc</kbd></button>
     </header>
@@ -42,8 +43,9 @@
               <h2 id="title" tabindex="-1">Hollow Crown</h2>
               <p id="message" role="status">Rise from the kiln. Rebuild your body from the fallen and break the crown.</p>
               <p id="launch-help">
-                <span class="desktop-help">Move with WASD. Attack with the arrow keys or mouse. Press Space to dash through danger and ram enemies.</span>
-                <span class="touch-help">Use the left stick to move and the right stick to attack. Tap Dash to evade and ram enemies.</span>
+                <span class="desktop-help">Move with WASD. Attack with the arrow keys or mouse. Press Space to dash.</span>
+                <span class="touch-help">Move with the left stick, attack with the right. Tap Dash to evade.</span>
+                Ram a light enemy into a pillar to stagger it.
               </p>
               <div id="choices" class="choices" hidden></div>
               <div id="legacy" class="legacy" hidden>

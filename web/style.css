@@ -21,6 +21,7 @@ h1, h2 { font-family: Georgia, serif; }
 .vitals { width: clamp(82px, 16vw, 210px); font-size: .77rem; }
 .vitals label { display: flex; justify-content: space-between; gap: 5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vitals b { color: var(--ink); }
+#shockwave-status { color: #b9dfff; font-size: .68rem; }
 progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 0; background: #0c0d0e; vertical-align: middle; }
 progress::-webkit-progress-bar { background: #0c0d0e; }
 progress::-webkit-progress-value { background: var(--accent); }

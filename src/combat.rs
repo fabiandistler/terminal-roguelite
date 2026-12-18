@@ -3,6 +3,10 @@ use super::*;
 const DASH_DURATION: f32 = 0.15;
 const DASH_RECOVERY: f32 = 0.58;
 const DASH_SPEED: f32 = 800.0;
+const PILLAR_STAGGER: f32 = 0.32;
+const SHOCKWAVE_RADIUS: f32 = 105.0;
+const SHOCKWAVE_DAMAGE: f32 = 9.0;
+const SHOCKWAVE_IMPULSE: f32 = 320.0;
 pub(super) const PILLAR_RADIUS: f32 = 43.0;
 
 #[derive(Default)]
@@ -11,6 +15,7 @@ pub(super) struct Dash {
     remaining: f32,
     recovery: f32,
     recharge_duration: f32,
+    shockwave_used: bool,
 }
 
 impl Dash {
@@ -24,6 +29,32 @@ impl Dash {
 
     pub(super) fn active(&self) -> bool {
         self.remaining > 0.0
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CombatEventKind {
+    Ram = 1,
+    PillarImpact = 2,
+    PlateBreak = 3,
+    Shockwave = 4,
+}
+
+pub(super) struct CombatEvent {
+    kind: CombatEventKind,
+    position: Point,
+    detail: f32,
+}
+
+impl CombatEvent {
+    pub(super) fn value(&self, field: u32) -> f32 {
+        match field {
+            0 => self.kind as u8 as f32,
+            1 => self.position.0,
+            2 => self.position.1,
+            3 => self.detail,
+            _ => 0.0,
+        }
     }
 }
 
@@ -57,12 +88,16 @@ impl Game {
         let dodge_time = dt.min(self.dash.remaining);
         if dodge_time > 0.0 {
             let origin = self.player;
-            self.player = move_actor(
-                self.player,
+            let (position, pillar_contact) = move_actor_with_contact(
+                origin,
                 self.dash.direction,
                 DASH_SPEED * dodge_time,
                 &self.pillars,
             );
+            self.player = position;
+            if pillar_contact && !self.dash.shockwave_used && self.golem.has_iron_legs() {
+                self.shockwave();
+            }
             self.bash_enemies(origin);
         }
         let walk_time = dt - dodge_time;
@@ -78,7 +113,7 @@ impl Game {
                 1.0 - (-handling * walk_time).exp(),
             );
             self.player =
-                move_with_velocity(self.player, &mut self.velocity, walk_time, &self.pillars);
+                move_with_velocity(self.player, &mut self.velocity, walk_time, &self.pillars).0;
         }
         self.dash.remaining = (self.dash.remaining - dt).max(0.0);
         self.dash.recovery = (self.dash.recovery - dt).max(0.0);
@@ -144,7 +179,13 @@ impl Game {
         let pillars = &self.pillars;
         let mut damage: f32 = 0.0;
         for enemy in self.enemies.iter_mut().filter(|enemy| enemy.health > 0.0) {
-            damage = damage.max(enemy.advance(dt, self.player, pillars, &mut self.hostile_shots));
+            damage = damage.max(enemy.advance(
+                dt,
+                self.player,
+                pillars,
+                &mut self.hostile_shots,
+                &mut self.combat_events,
+            ));
         }
         self.receive_damage(damage);
     }
@@ -187,6 +228,7 @@ impl Game {
             remaining: DASH_DURATION,
             recovery,
             recharge_duration: recovery,
+            shockwave_used: false,
         };
     }
 
@@ -210,10 +252,37 @@ impl Game {
             if enemy.position.offset(nearest).length() < reach {
                 enemy.hit_by_dash = true;
                 enemy.take_hit(heading, damage, 560.0);
+                self.combat_events.push(CombatEvent {
+                    kind: CombatEventKind::Ram,
+                    position: enemy.position,
+                    detail: enemy.kind.into(),
+                });
                 if enemy.kind < 2 {
+                    enemy.rammed = true;
                     enemy.windup = 0.0;
                     enemy.attack = 0;
                 }
+            }
+        }
+    }
+
+    fn shockwave(&mut self) {
+        self.dash.shockwave_used = true;
+        self.combat_events.push(CombatEvent {
+            kind: CombatEventKind::Shockwave,
+            position: self.player,
+            detail: SHOCKWAVE_RADIUS,
+        });
+        for enemy in self.enemies.iter_mut().filter(|enemy| enemy.health > 0.0) {
+            let offset = enemy.position.offset(self.player);
+            let distance = offset.length();
+            if distance <= SHOCKWAVE_RADIUS {
+                let direction = if distance > 0.0001 {
+                    Point(offset.0 / distance, offset.1 / distance)
+                } else {
+                    self.dash.direction
+                };
+                enemy.take_hit(direction, SHOCKWAVE_DAMAGE, SHOCKWAVE_IMPULSE);
             }
         }
     }
@@ -222,7 +291,14 @@ impl Game {
         if damage > 0.0 && !self.dash.active() && self.invulnerable == 0.0 {
             let armor = [0.0, 5.0, -2.0, 3.0][self.parts[0]] + self.golem.armor_bonus();
             let damage = (damage - armor - self.relics.guard).max(1.0);
-            let overflow = self.golem.absorb(damage, self.player, self.aim);
+            let (overflow, broken_plate) = self.golem.absorb(damage, self.player, self.aim);
+            if let Some((position, material)) = broken_plate {
+                self.combat_events.push(CombatEvent {
+                    kind: CombatEventKind::PlateBreak,
+                    position,
+                    detail: material as f32,
+                });
+            }
             self.health = (self.health - overflow).max(0.0);
             self.invulnerable = 0.43;
         }
@@ -289,11 +365,30 @@ impl Enemy {
         player: Point,
         pillars: &[Point],
         shots: &mut Vec<HostileShot>,
+        combat_events: &mut Vec<CombatEvent>,
     ) -> f32 {
         self.cooldown -= dt;
         let recoiling = self.knockback.length() > 75.0;
-        self.position = move_with_velocity(self.position, &mut self.knockback, dt, pillars);
+        let (position, pillar_contact) =
+            move_with_velocity(self.position, &mut self.knockback, dt, pillars);
+        self.position = position;
         self.knockback = Point::default().travel(self.knockback, (-10.0 * dt).exp());
+        if self.rammed && pillar_contact {
+            self.rammed = false;
+            self.knockback = Point::default();
+            self.stagger = PILLAR_STAGGER;
+            combat_events.push(CombatEvent {
+                kind: CombatEventKind::PillarImpact,
+                position,
+                detail: self.kind.into(),
+            });
+            return 0.0;
+        }
+        self.rammed &= recoiling;
+        if self.stagger > 0.0 {
+            self.stagger = (self.stagger - dt).max(0.0);
+            return 0.0;
+        }
         if self.windup > 0.0 {
             self.windup = (self.windup - dt).max(0.0);
             return if self.windup == 0.0 {
@@ -440,22 +535,28 @@ impl Enemy {
     fn take_hit(&mut self, direction: Point, damage: f32, impulse: f32) {
         let mobility = [1.0, 1.0, 0.24, 0.16][usize::from(self.kind)];
         self.health -= damage;
+        self.rammed = false;
         self.knockback = Point::default().travel(direction, impulse * mobility);
     }
 }
 
-fn move_with_velocity(position: Point, velocity: &mut Point, dt: f32, pillars: &[Point]) -> Point {
+fn move_with_velocity(
+    position: Point,
+    velocity: &mut Point,
+    dt: f32,
+    pillars: &[Point],
+) -> (Point, bool) {
     if dt == 0.0 {
-        return position;
+        return (position, false);
     }
-    let next = move_actor(position, *velocity, dt, pillars);
+    let (next, pillar_contact) = move_actor_with_contact(position, *velocity, dt, pillars);
     if next.0 == position.0 {
         velocity.0 = 0.0;
     }
     if next.1 == position.1 {
         velocity.1 = 0.0;
     }
-    next
+    (next, pillar_contact)
 }
 
 #[cfg(test)]
@@ -489,6 +590,112 @@ mod tests {
         tick_for(0.09);
         assert_eq!(entity(0, 0, 6), 26.0);
         assert!(entity(0, 0, 0) > 335.0);
+    }
+
+    #[test]
+    fn ramming_a_light_enemy_into_a_pillar_eventually_staggers_it() {
+        encounter(0, 38.0, Point(225.0, 100.0));
+        RUN.with_borrow_mut(|game| game.pillars.push(Point(367.0, 100.0)));
+        dodge(1.0, 0.0);
+
+        let mut events = Vec::new();
+        for _ in 0..15 {
+            tick_for(0.01);
+            events.extend((0..value(30) as usize).map(|index| entity(6, index, 0)));
+        }
+
+        assert_eq!(events, vec![1.0, 2.0]);
+        assert_eq!(entity(0, 0, 6), 26.0);
+        assert!(entity(0, 0, 10) > 0.15);
+        let staggered_x = entity(0, 0, 0);
+        RUN.with_borrow_mut(|game| game.enemies[0].cooldown = 0.0);
+        tick_for(0.15);
+        assert_eq!(entity(0, 0, 3), 0.0);
+        assert_eq!(entity(0, 0, 0), staggered_x);
+        tick_for(0.25);
+        assert_eq!(entity(0, 0, 10), 0.0);
+        assert!(entity(0, 0, 3) > 0.0);
+    }
+
+    #[test]
+    fn ramming_a_warden_into_a_pillar_does_not_stagger_it() {
+        encounter(2, 155.0, Point(225.0, 100.0));
+        RUN.with_borrow_mut(|game| game.pillars.push(Point(345.0, 100.0)));
+        dodge(1.0, 0.0);
+
+        let mut events = Vec::new();
+        for _ in 0..15 {
+            tick_for(0.01);
+            events.extend((0..value(30) as usize).map(|index| entity(6, index, 0)));
+        }
+
+        assert_eq!(events, vec![1.0]);
+        assert_eq!(entity(0, 0, 6), 143.0);
+        assert_eq!(entity(0, 0, 10), 0.0);
+        assert!(entity(0, 0, 3) > 0.0);
+    }
+
+    #[test]
+    fn iron_legs_shockwave_once_per_dash_and_stop_after_the_last_plate_breaks() {
+        encounter(0, 38.0, Point(225.0, 100.0));
+        RUN.with_borrow_mut(|game| {
+            game.pillars.push(Point(300.0, 100.0));
+            game.enemies[0].position = Point(245.0, 175.0);
+            game.enemies[0].cooldown = 2.0;
+            game.enemies.push(Enemy::new(Point(245.0, 250.0), 0));
+            assert!(game.golem.reinforce(2, 1));
+            assert!(game.golem.reinforce(2, 1));
+        });
+
+        dodge(1.0, 0.0);
+        tick_for(0.04);
+        assert_eq!(value(30), 1.0);
+        assert_eq!(entity(6, 0, 0), 4.0);
+        assert_eq!(entity(6, 0, 1), value(1));
+        assert_eq!(entity(6, 0, 2), value(2));
+        assert_eq!(entity(6, 0, 3), SHOCKWAVE_RADIUS);
+        assert_eq!(entity(0, 0, 6), 29.0);
+        assert!(entity(0, 0, 1) > 175.0);
+        assert_eq!(entity(0, 1, 6), 38.0);
+
+        tick_for(0.01);
+        assert_eq!(value(30), 0.0);
+        tick_for(0.54);
+        assert_eq!(entity(0, 0, 6), 29.0);
+        RUN.with_borrow_mut(|game| {
+            game.receive_damage(25.0);
+            game.enemies[0].position = Point(245.0, 175.0);
+            game.enemies[1].position = Point(245.0, 250.0);
+        });
+        assert_eq!(value(30), 1.0);
+        assert_eq!(entity(6, 0, 0), 3.0);
+        assert_eq!(entity(6, 0, 3), 1.0);
+        assert_eq!(plate_count(2), 1);
+        dodge(1.0, 0.0);
+        tick_for(0.01);
+        assert_eq!(entity(6, 0, 0), 4.0);
+        assert_eq!(entity(0, 0, 6), 20.0);
+
+        tick_for(0.60);
+        RUN.with_borrow_mut(|game| {
+            game.receive_damage(25.0);
+            game.enemies[0].position = Point(245.0, 175.0);
+        });
+        assert_eq!(plate_count(2), 0);
+        dodge(1.0, 0.0);
+        tick_for(0.01);
+        assert_eq!(value(30), 0.0);
+        assert_eq!(entity(0, 0, 6), 20.0);
+    }
+
+    #[test]
+    fn dashing_into_a_wall_does_not_trigger_a_shockwave() {
+        encounter(0, 38.0, Point(41.0, 100.0));
+        RUN.with_borrow_mut(|game| assert!(game.golem.reinforce(2, 1)));
+        dodge(-1.0, 0.0);
+        tick_for(0.01);
+        assert_eq!(value(1), 41.0);
+        assert_eq!(value(30), 0.0);
     }
 
     #[test]
