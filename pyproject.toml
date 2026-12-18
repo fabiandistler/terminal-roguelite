@@ -1,0 +1,30 @@
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "terminal-roguelite"
+version = "0.1.0"
+description = "A real-time golem roguelite for the terminal and browser"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.34", "websockets>=14"]
+
+[project.scripts]
+terminal-roguelite = "terminal_roguelite.terminal:main"
+terminal-roguelite-web = "terminal_roguelite.web:main"
+
+[dependency-groups]
+dev = ["httpx", "pip-audit", "pytest", "pytest-cov", "ruff", "ty"]
+
+[tool.ruff.lint]
+extend-select = ["S", "DTZ", "C901", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR0913"]
+
+[tool.coverage.run]
+branch = true
+
+[tool.uv]
+exclude-newer = "7 days"

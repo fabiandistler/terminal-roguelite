@@ -1,0 +1,10 @@
+*
+!README.md
+!ci.sh
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+!tests/
+!tests/**
+**/__pycache__/

@@ -1,0 +1,27 @@
+name: CI
+on:
+  pull_request:
+    paths-ignore: ["plans/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["plans/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: bash ci.sh
+      - run: docker build --check .
+      - run: docker build --target test -t hollow-crown:test .
+      - name: Smoke-test the runtime image
+        run: |
+          docker build -t hollow-crown:run .
+          docker run --rm -d -p 127.0.0.1::8000 --name hollow-crown-smoke hollow-crown:run
+          trap 'docker rm -f hollow-crown-smoke' EXIT
+          endpoint=$(docker port hollow-crown-smoke 8000/tcp)
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "http://$endpoint/health"
