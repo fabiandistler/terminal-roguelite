@@ -1,8 +1,9 @@
 # Hollow Crown
 
-An original browser action roguelite. Fight through three chambers, equip
-salvaged materials and defeat the Warden. The Rust simulation runs locally
-in WebAssembly. Each browser tab starts its own run.
+An original browser action roguelite. Scavenge parts for your golem and
+survive seven chambers guarded by two Wardens. Each run shuffles the rooms
+and lets you build around a different set of relics. The Rust simulation
+runs locally in WebAssembly.
 
 ## Play
 
@@ -16,12 +17,16 @@ cargo run --locked
 Open [the game](http://127.0.0.1:8000).
 
 - Move with WASD. Hold arrow keys to aim and attack, or click and hold in the
-  arena. Press Q to switch between melee and ranged.
+  arena. Press Q to switch between Blade and Bolt, Space to dash, or Escape
+  to pause.
 - On a touch screen, use the left stick to move and the right stick to aim
-  and attack. Use the buttons to switch weapons.
-- Walk over loot to collect it. Equip parts after clearing a room, then head
-  through the gate on the east edge. Torso changes armor, arms change attack
-  damage and cadence, and legs change speed.
+  and attack. Tap the buttons to switch weapons or dash.
+- Pick a reward after clearing a chamber. Salvage glowing fragments and
+  reforge at the Field Forge before leaving through the east gate.
+  Torso changes armor, arms change attack damage and cadence, and legs
+  change speed.
+- Finish a run to earn Embers. Spend them on starting boons for future
+  runs. Embers, boons and records are saved in the current browser.
 
 For a phone on the same network, run `HOST=0.0.0.0 cargo run --locked` and
 open the computer's LAN address on port 8000. Set `PORT` to use another port.
@@ -44,4 +49,5 @@ the browser resolves the game assets inside the session's proxy path.
 cargo fmt --check
 cargo test --locked
 cargo build --release --locked
+node --test web/legacy.test.mjs
 ```

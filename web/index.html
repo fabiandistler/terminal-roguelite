@@ -3,44 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d1318">
+  <meta name="theme-color" content="#111312">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./game.js"></script>
   <title>Hollow Crown</title>
 </head>
 <body>
   <main>
-    <header>
-      <h1>Hollow Crown</h1>
+    <header class="masthead">
+      <h1 class="wordmark"><span class="sigil" aria-hidden="true">♜</span> Hollow Crown</h1>
       <div class="vitals">
-        <label for="health">Integrity <b id="hp">100</b></label>
+        <label for="health">Integrity <b id="hp">100 / 100</b></label>
         <progress id="health" max="100" value="100"></progress>
       </div>
+      <div class="vitals dash-vital">
+        <label for="dash-meter">Dash <b id="dash-status">Ready</b></label>
+        <progress id="dash-meter" max="1" value="1"></progress>
+      </div>
+      <button type="button" id="pause" disabled aria-label="Pause run">Pause <kbd>Esc</kbd></button>
     </header>
-    <div class="arena">
-      <canvas id="arena" width="1000" height="600" tabindex="0" aria-label="Combat arena"></canvas>
-      <div class="location"><span id="depth">1 / 3</span><strong id="room">The Kiln</strong></div>
-      <div class="overlay" id="overlay">
-        <div>
-          <h2 id="title">Enter the Kiln</h2>
-          <button type="button" id="start" disabled>Loading</button>
-          <p id="message" role="status"></p>
+    <div class="layout">
+      <section class="playfield" aria-label="Combat">
+        <div class="arena">
+          <canvas id="arena" width="1000" height="600" tabindex="0" aria-label="Combat arena"></canvas>
+          <div class="location">
+            <div><small id="depth">Chamber 1 / 7</small><strong id="room">The Kiln</strong></div>
+            <div id="encounter"></div>
+          </div>
+          <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="message">
+            <div class="scene">
+              <div class="scene-kicker" id="scene-kicker">The seven chambers</div>
+              <h2 id="title" tabindex="-1">Hollow Crown</h2>
+              <p id="message" role="status">Rise from the kiln. Rebuild your body from the fallen and break the crown.</p>
+              <p id="launch-help">
+                <span class="desktop-help">Move with WASD. Attack with the arrow keys or mouse. Press Space to dash.</span>
+                <span class="touch-help">Use the left stick to move and the right stick to attack. Tap Dash to evade.</span>
+              </p>
+              <div id="choices" class="choices" hidden></div>
+              <div id="legacy" class="legacy" hidden>
+                <label for="boon">Starting boon</label>
+                <select id="boon"></select>
+                <p id="boon-description"></p>
+                <button type="button" id="buy" hidden></button>
+                <p id="legacy-stats"></p>
+              </div>
+              <button type="button" id="start" class="primary" disabled>Loading</button>
+            </div>
+          </div>
         </div>
-      </div>
+        <div class="controls">
+          <div id="move" class="stick" aria-label="Move"><i></i><span>Move</span></div>
+          <div class="combat-buttons">
+            <div class="mode" aria-label="Weapon">
+              <button type="button" id="melee" aria-pressed="true" disabled>Blade</button>
+              <button type="button" id="ranged" aria-pressed="false" disabled>Bolt</button>
+            </div>
+            <button type="button" id="dash" disabled>Dash</button>
+          </div>
+          <div id="aim" class="stick" aria-label="Aim and attack"><i></i><span>Aim</span></div>
+          <p class="keys"><kbd>WASD</kbd> Move <kbd>↑↓←→</kbd> or <kbd>LMB</kbd> Aim &amp; attack <kbd>Q</kbd> Switch <kbd>Space</kbd> Dash</p>
+        </div>
+      </section>
+      <aside class="workshop" aria-labelledby="forge">
+        <h2 id="forge">The Field Forge</h2>
+        <p id="forge-status">Walk over glowing fragments to collect salvage. Reforge after clearing a chamber.</p>
+        <h3>Golem</h3>
+        <div id="loadout"></div>
+        <h3>Salvage</h3>
+        <div id="salvage"></div>
+        <div class="forge-select">
+          <label for="part">Body part</label>
+          <select id="part">
+            <option value="0">Torso</option>
+            <option value="1">Arms</option>
+            <option value="2">Legs</option>
+          </select>
+          <label for="material">Material</label>
+          <select id="material"></select>
+          <p id="effect"></p>
+          <button type="button" id="equip" disabled>Reforge</button>
+        </div>
+      </aside>
     </div>
-    <div class="controls">
-      <div id="move" class="stick" aria-label="Move"><i></i><span>Move</span></div>
-      <div class="mode">
-        <button type="button" id="melee" aria-pressed="true">Melee</button>
-        <button type="button" id="ranged" aria-pressed="false">Ranged</button>
-      </div>
-      <div id="aim" class="stick" aria-label="Aim and attack"><i></i><span>Aim</span></div>
-      <p class="keys">WASD move · Arrows or mouse aim and attack · Q switch</p>
-    </div>
-    <section class="workshop" aria-label="Workshop">
-      <div id="parts"></div>
-      <button type="button" id="equip" disabled>Equip</button>
-    </section>
   </main>
 </body>
 </html>

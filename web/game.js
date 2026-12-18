@@ -1,23 +1,49 @@
+import {loadLegacy, recordRun, purchaseBoon, boons} from './legacy.mjs';
+
 const byId = id => document.getElementById(id);
 const canvas = byId('arena');
+const overlay = byId('overlay');
+const outsideDialog = [canvas, ...document.querySelectorAll('.masthead, .controls, .workshop')];
 const ctx = canvas.getContext('2d');
 const {width, height} = canvas;
 const keys = new Set();
 const axes = {move: [0, 0], aim: [0, 0]};
-const keyboard = new Set(['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'q']);
-const rooms = ['The Kiln', 'Root Vault', 'The Hollow Crown'];
+const keyboard = new Set(['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'q', ' ']);
+const rooms = ['The Kiln', 'Cinderworks', 'Ash Passage', 'The Iron Gate', 'Root Vault', 'Basalt Halls', 'The Hollow Crown'];
 const materials = ['Clay', 'Iron', 'Rootwood', 'Basalt'];
 const materialColors = ['#eaac7a', '#b9dfff', '#a8ed94', '#ddabd9'];
+const parts = ['Torso', 'Arms', 'Legs'];
+const partEffects = [
+  ['Standard guard', '5 less damage per hit', '2 more damage per hit', '3 less damage per hit'],
+  ['Standard strikes', 'Stronger hits, 13% longer cooldown', 'Lighter hits, 21% shorter cooldown', 'Stronger hits, 4% longer cooldown'],
+  ['Standard speed', '19% slower movement', '23% faster movement', '9% slower movement'],
+];
+const relics = [
+  null,
+  ['Mend', 'Restore 36 integrity'],
+  ['Heartstone', '+15 max and current integrity'],
+  ['Serrated Core', '+5 blade damage, +2.5 bolt damage'],
+  ['Windstep', '+28 move speed'],
+  ['Iron Ward', 'Take 3 less damage per hit'],
+  ['Quickening', '12% shorter attack cooldown'],
+];
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-let engine, atlas, backdrop, active = false;
+let engine, atlas, backdrop;
+let screen = 'launch';
+let legacy = loadLegacy();
+let boonId = 0;
 let mouse = null;
 let lastFrame = 0;
 let hudKey = '';
 let workshopKey = '';
 let mode = 0;
+let dashRequested = false;
 
-const state = {room: 0, x: 1, y: 2, hp: 3, aimX: 4, aimY: 5, slash: 6, end: 7,
-  enemies: 9, shots: 10, loot: 11, hurt: 12};
+const state = {
+  room: 0, x: 1, y: 2, hp: 3, aimX: 4, aimY: 5, slash: 6, end: 7,
+  enemies: 9, shots: 10, loot: 11, hurt: 12, totalRooms: 13, layout: 14, maxHp: 15,
+  dash: 16, reward: 17, kills: 18, dashing: 19, enemyShots: 20,
+};
 
 function loadImage(path) {
   const img = new Image();
@@ -35,8 +61,9 @@ async function startClient() {
   engine = wasm.instance.exports;
   backdrop = ground;
   atlas = sprites;
-  byId('start').disabled = false;
-  byId('start').textContent = 'Start run';
+  renderLegacy();
+  showScreen('launch', 'The seven chambers', 'Hollow Crown',
+    'Rise from the kiln. Rebuild your body from the fallen and break the crown.', 'Begin descent', false);
   requestAnimationFrame(frame);
 }
 
@@ -57,7 +84,7 @@ function touchStick(id) {
     const distance = Math.hypot(x, y);
     const radius = rect.width * 0.3;
     axes[id] = distance > radius * 0.2 ? [x / Math.max(distance, radius), y / Math.max(distance, radius)] : [0, 0];
-    thumb.style.transform = `translate(${axes[id][0]*radius}px,${axes[id][1]*radius}px)`;
+    thumb.style.transform = `translate(${axes[id][0] * radius}px,${axes[id][1] * radius}px)`;
   }
   function stop(event) {
     if (event && pointer !== event.pointerId) return;
@@ -66,7 +93,7 @@ function touchStick(id) {
     thumb.style.transform = '';
   }
   pad.addEventListener('pointerdown', event => {
-    if (pointer !== null) return;
+    if (screen !== 'play' || pointer !== null) return;
     pointer = event.pointerId;
     pad.setPointerCapture(pointer);
     drag(event);
@@ -81,25 +108,45 @@ const releaseSticks = ['move', 'aim'].map(touchStick);
 function releaseInput() {
   keys.clear();
   mouse = null;
+  dashRequested = false;
   releaseSticks.forEach(stop => stop());
 }
 window.addEventListener('blur', releaseInput);
-document.addEventListener('visibilitychange', () => { if (document.hidden) releaseInput(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && screen === 'play') togglePause();
+});
 document.addEventListener('keydown', event => {
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  if (!active || !keyboard.has(key) || event.target instanceof HTMLSelectElement) return;
+  if (key === 'Escape' && !event.repeat && ['play', 'pause'].includes(screen)) {
+    event.preventDefault();
+    togglePause();
+    return;
+  }
+  if (screen !== 'play' || event.ctrlKey || event.altKey || event.metaKey
+    || !keyboard.has(key) || event.target instanceof HTMLSelectElement) return;
+  if (key === ' ' && event.target instanceof HTMLButtonElement) return;
   event.preventDefault();
   keys.add(key);
   if (key === 'q' && !event.repeat) setMode(1 - mode);
+  if (key === ' ' && !event.repeat) dashRequested = true;
 });
 document.addEventListener('keyup', event => keys.delete(event.key.length === 1 ? event.key.toLowerCase() : event.key));
+overlay.addEventListener('keydown', event => {
+  if (event.key !== 'Tab') return;
+  const actions = [...overlay.querySelectorAll('button:enabled, select:enabled')].filter(action => action.getClientRects().length);
+  const focused = actions.indexOf(document.activeElement);
+  const edge = event.shiftKey ? 0 : actions.length - 1;
+  if (focused !== -1 && focused !== edge) return;
+  event.preventDefault();
+  (actions[event.shiftKey ? actions.length - 1 : 0] ?? byId('title')).focus({preventScroll: true});
+});
 
 function aimAtPointer(event) {
   const bounds = canvas.getBoundingClientRect();
   mouse = [(event.clientX - bounds.x) * width / bounds.width, (event.clientY - bounds.y) * height / bounds.height];
 }
 canvas.addEventListener('pointerdown', event => {
-  if (!active || event.pointerType !== 'mouse' || event.button !== 0) return;
+  if (screen !== 'play' || event.pointerType !== 'mouse' || event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
   aimAtPointer(event);
 });
@@ -107,65 +154,209 @@ canvas.addEventListener('pointermove', event => { if (mouse) aimAtPointer(event)
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, () => { mouse = null; });
 
 function setMode(nextMode) {
-  if (!engine) return;
   mode = nextMode;
   engine.set_ranged(mode);
   byId('melee').setAttribute('aria-pressed', String(mode === 0));
   byId('ranged').setAttribute('aria-pressed', String(mode === 1));
 }
-byId('melee').addEventListener('click', () => setMode(0));
-byId('ranged').addEventListener('click', () => setMode(1));
-byId('start').addEventListener('click', () => {
-  engine.restart();
+byId('melee').addEventListener('click', event => {
   setMode(0);
-  releaseInput();
-  active = true;
-  byId('overlay').hidden = true;
-  canvas.focus();
+  returnToArena(event);
+});
+byId('ranged').addEventListener('click', event => {
+  setMode(1);
+  returnToArena(event);
+});
+byId('dash').addEventListener('click', () => {
+  dashRequested = true;
+  canvas.focus({preventScroll: true});
+});
+byId('pause').addEventListener('click', togglePause);
+byId('start').addEventListener('click', () => {
+  if (screen !== 'pause') {
+    engine.restart_seeded(crypto.getRandomValues(new Uint32Array(1))[0], boonId);
+    setMode(0);
+  }
+  resume();
 });
 
-const bodyPart = new Option('Torso', 0);
-const slot = document.createElement('select');
-slot.setAttribute('aria-label', 'Body part');
-slot.replaceChildren(bodyPart, new Option('Arms', 1), new Option('Legs', 2));
-const stock = document.createElement('select');
-stock.setAttribute('aria-label', 'Available material');
-byId('parts').append(slot, stock);
-const equip = byId('equip');
-equip.addEventListener('click', () => {
-  if (stock.value !== '') engine.equip(Number(slot.value), Number(stock.value));
+function resume() {
+  releaseInput();
+  screen = 'play';
+  setOverlayVisible(false);
+  canvas.focus({preventScroll: true});
+}
+
+function returnToArena(event) {
+  if (event.detail > 0) canvas.focus({preventScroll: true});
+}
+
+function setOverlayVisible(visible) {
+  overlay.hidden = !visible;
+  for (const element of outsideDialog) element.inert = visible;
+}
+
+function showScreen(next, kicker, title, message, action, focus = true) {
+  releaseInput();
+  screen = next;
+  byId('scene-kicker').textContent = kicker;
+  byId('title').textContent = title;
+  byId('message').textContent = message;
+  byId('launch-help').hidden = next !== 'launch';
+  byId('choices').hidden = next !== 'reward';
+  byId('legacy').hidden = !['launch', 'end'].includes(next);
+  byId('start').hidden = !action;
+  byId('start').textContent = action;
+  byId('start').disabled = ['launch', 'end'].includes(next) && !legacy.unlocked.includes(boonId);
+  setOverlayVisible(true);
+  if (focus) byId('title').focus({preventScroll: true});
+}
+
+function togglePause() {
+  if (screen === 'pause') resume();
+  else if (screen === 'play') showScreen('pause', 'Descent suspended', 'Paused', 'Take a breath.', 'Resume descent');
+}
+
+function showRewards() {
+  const choices = byId('choices');
+  choices.replaceChildren();
+  for (let index = 0; index < 3; index++) {
+    const relic = relics[engine.reward_option(index)];
+    if (!relic) continue;
+    const [name, effect] = relic;
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    const label = document.createElement('strong');
+    label.textContent = name;
+    choice.append(label, effect);
+    choice.addEventListener('click', () => {
+      engine.choose_reward(index);
+      if (!engine.value(state.reward)) resume();
+    });
+    choices.append(choice);
+  }
+  showScreen('reward', 'Chamber clear', 'Claim a relic', 'Choose one upgrade for the rest of this descent.', '');
+}
+
+async function finishRun(end) {
+  screen = 'finishing';
+  const victory = end === 2;
+  const depth = engine.value(state.room) + 1;
+  const kills = engine.value(state.kills);
+  const completed = await recordRun(legacy, {depth, kills, victory});
+  legacy = completed.legacy;
+  renderLegacy();
+  showScreen('end', victory ? 'Descent complete' : 'Descent ended', victory ? 'Crown shattered' : 'Golem shattered',
+    `Chamber ${depth} · ${kills} defeated · +${emberCount(completed.earned)}`, 'Begin new descent');
+}
+
+function emberCount(count) {
+  return `${count} ${count === 1 ? 'ember' : 'embers'}`;
+}
+
+function renderLegacy() {
+  const select = byId('boon');
+  select.replaceChildren(...boons.map(boon => new Option(
+    legacy.unlocked.includes(boon.id) ? boon.label : `${boon.label} · ${boon.cost} embers`, boon.id)));
+  select.value = String(boonId);
+  const boon = boons.find(option => option.id === boonId);
+  const locked = !legacy.unlocked.includes(boonId);
+  byId('buy').hidden = !locked;
+  byId('buy').disabled = legacy.embers < boon.cost;
+  byId('buy').textContent = `Unlock for ${boon.cost} embers`;
+  byId('start').disabled = locked;
+  byId('boon-description').textContent = boon.description;
+  const crowns = legacy.wins === 1 ? 'crown' : 'crowns';
+  byId('legacy-stats').textContent = `${emberCount(legacy.embers)} · Best chamber ${legacy.bestDepth || '—'} · ${legacy.wins} ${crowns} broken`;
+}
+byId('boon').addEventListener('change', event => {
+  boonId = Number(event.target.value);
+  renderLegacy();
+  byId('boon').focus({preventScroll: true});
 });
-slot.addEventListener('change', () => { workshopKey = ''; });
+byId('buy').addEventListener('click', async () => {
+  const select = byId('boon');
+  select.disabled = true;
+  byId('buy').disabled = true;
+  try {
+    legacy = await purchaseBoon(legacy, boonId);
+  } finally {
+    select.disabled = false;
+    renderLegacy();
+  }
+  const focus = legacy.unlocked.includes(boonId) ? byId('start') : select;
+  focus.focus({preventScroll: true});
+});
+
+const slot = byId('part');
+const stock = byId('material');
+const equip = byId('equip');
+equip.addEventListener('click', event => {
+  if (stock.value !== '') engine.equip(Number(slot.value), Number(stock.value));
+  returnToArena(event);
+});
+slot.addEventListener('change', updateEquip);
 stock.addEventListener('change', updateEquip);
 
 function updateEquip() {
-  equip.disabled = !active || stock.value === '' || engine.value(state.enemies) !== 0
-    || Number(stock.value) === engine.material(Number(slot.value), 0);
+  if (!engine) return;
+  const choice = stock.value;
+  const part = Number(slot.value);
+  const combat = engine.value(state.enemies) !== 0;
+  equip.disabled = screen !== 'play' || choice === '' || combat || Number(choice) === engine.material(part, 0);
+  byId('effect').textContent = choice === '' ? 'Collect a fragment to reforge.' : partEffects[part][Number(choice)];
 }
 
-function updateHud(room, hp) {
-  const exact = Math.ceil(hp);
-  const nextHud = room + ':' + exact;
+function updateHud(value) {
+  const room = value(state.room);
+  const enemies = value(state.enemies);
+  const hp = Math.ceil(value(state.hp));
+  const maxHp = value(state.maxHp);
+  const dash = value(state.dash);
+  const nextHud = [room, enemies, hp, maxHp, dash > 0, screen].join('/');
   if (nextHud !== hudKey) {
     hudKey = nextHud;
     byId('room').textContent = rooms[room];
-    byId('depth').textContent = room + 1 + ' / 3';
-    byId('health').value = exact;
-    byId('hp').textContent = exact;
+    byId('depth').textContent = `Chamber ${room + 1} / ${value(state.totalRooms)}`;
+    const gate = room + 1 === value(state.totalRooms) ? 'Crown broken' : value(state.reward) ? 'Relic awaits' : 'East gate open →';
+    byId('encounter').textContent = enemies ? `${enemies} ${enemies === 1 ? 'enemy' : 'enemies'}` : gate;
+    byId('health').max = maxHp;
+    byId('health').value = hp;
+    byId('hp').textContent = `${hp} / ${maxHp}`;
+    byId('dash-status').textContent = dash > 0 ? 'Recharging' : 'Ready';
+    for (const id of ['pause', 'melee', 'ranged']) byId(id).disabled = screen !== 'play';
+    byId('dash').disabled = screen !== 'play' || dash > 0;
+    byId('forge-status').textContent = screen !== 'play' || enemies
+      ? 'Walk over glowing fragments to collect salvage. Reforge after clearing a chamber.'
+      : 'Forge open. Reforging returns the replaced material to your salvage.';
+    updateEquip();
   }
+  byId('dash-meter').value = 1 - dash;
   const counts = materials.map((_, index) => engine.material(index, 1));
-  const equipped = [0, 1, 2].map(index => engine.material(index, 0));
-  const nextWorkshop = counts.join('') + '/' + equipped.join('');
-  if (nextWorkshop !== workshopKey) {
-    workshopKey = nextWorkshop;
-    const previous = stock.value;
-    const options = counts.flatMap((count, index) => count ? [new Option(materials[index] + ' × ' + count, index)] : []);
-    stock.replaceChildren(...(options.length ? options : [new Option('Bag empty', '')]));
-    if (options.some(option => option.value === previous)) stock.value = previous;
-    for (const [index, name] of ['Torso', 'Arms', 'Legs'].entries()) {
-      slot.options[index].textContent = name + ' · ' + materials[equipped[index]];
-    }
-  }
+  const equipped = parts.map((_, index) => engine.material(index, 0));
+  const nextWorkshop = counts.join(',') + '/' + equipped.join(',');
+  if (nextWorkshop === workshopKey) return;
+  workshopKey = nextWorkshop;
+  const previous = stock.value;
+  const options = counts.flatMap((count, index) => count ? [new Option(`${materials[index]} × ${count}`, index)] : []);
+  stock.replaceChildren(...(options.length ? options : [new Option('Bag empty', '')]));
+  if (options.some(option => option.value === previous)) stock.value = previous;
+  byId('loadout').replaceChildren(...equipped.map((material, index) => {
+    const part = document.createElement('div');
+    part.style.setProperty('--material', materialColors[material]);
+    const label = document.createElement('b');
+    label.textContent = `${parts[index]} · ${materials[material]}`;
+    const effect = document.createElement('span');
+    effect.textContent = partEffects[index][material];
+    part.append(label, effect);
+    return part;
+  }));
+  byId('salvage').replaceChildren(...counts.map((count, material) => {
+    const tag = document.createElement('span');
+    tag.style.setProperty('--material', materialColors[material]);
+    tag.textContent = `${materials[material]} ${count}`;
+    return tag;
+  }));
   updateEquip();
 }
 
@@ -174,22 +365,21 @@ function frame(now) {
   const dt = Math.min(0.034, (now - lastFrame) / 1000);
   lastFrame = now;
   const {value} = engine;
-  if (active) {
+  if (screen === 'play') {
     const move = axis(axes.move, 'a', 'd', 'w', 's');
     const aim = mouse ? [mouse[0] - value(state.x), mouse[1] - value(state.y)]
       : axis(axes.aim, 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown');
+    if (dashRequested) {
+      engine.dodge(...move);
+      dashRequested = false;
+    }
     engine.tick(dt, ...move, ...aim);
     const end = value(state.end);
-    if (end) {
-      active = false;
-      releaseInput();
-      byId('title').textContent = end === 2 ? 'Crown shattered' : 'Golem shattered';
-      byId('start').textContent = 'New run';
-      byId('overlay').hidden = false;
-    }
+    if (end) finishRun(end);
+    else if (value(state.reward)) showRewards();
   }
   draw(value, time);
-  updateHud(value(state.room), value(state.hp));
+  updateHud(value);
   requestAnimationFrame(frame);
 }
 
@@ -233,23 +423,23 @@ function light(x, y, radius, color) {
 
 function draw(value, time) {
   const room = value(state.room);
+  const layout = value(state.layout);
   const enemyCount = value(state.enemies);
   ctx.drawImage(backdrop, 0, 0, width, height);
-  if (room) {
-    ctx.fillStyle = room === 1 ? '#07584442' : '#6c284742';
-    ctx.fillRect(0, 0, width, height);
-  }
+  ctx.fillStyle = ['#71351a20', '#77572937', '#65374840', '#3837774a', '#0968453f', '#11335150', '#71234b50'][room];
+  ctx.fillRect(0, 0, width, height);
 
-  if (!enemyCount && room < 2) {
-    light(957, 300, 91, '#7bf8e299');
-    ctx.fillStyle = '#b7fff0';
+  if (!enemyCount && room + 1 < value(state.totalRooms)) {
+    const sealed = value(state.reward);
+    light(957, 300, 91, sealed ? '#e6ab5399' : '#7bf8e299');
+    ctx.fillStyle = sealed ? '#f5c27b' : '#b7fff0';
     ctx.font = 'bold 35px system-ui';
-    ctx.fillText('››', 925, 312);
+    ctx.fillText(sealed ? '◇' : '››', 925, 312);
   }
   for (let index = 0; index < 19; index++) {
-    const x = (index * 271 + time * (8 + index % 4)) % width;
+    const x = (index * 271 + layout * 43 + time * (8 + index % 4)) % width;
     const y = (index * 163 - 19 * time) % height;
-    disc(x, (y + height) % height, 1 + index % 3 * .4, room === 1 ? '#74dca676' : '#ffbd7965');
+    disc(x, (y + height) % height, 1 + index % 3 * .4, room >= 4 ? '#74dca676' : '#ffbd7965');
   }
 
   const actors = [];
@@ -262,22 +452,27 @@ function draw(value, time) {
     const x = entity(0, index, 0), y = entity(0, index, 1);
     const kind = entity(0, index, 2), windup = entity(0, index, 3);
     const hp = entity(0, index, 6);
+    const phase = kind >= 2 && entity(0, index, 8);
     if (windup > 0) {
       const targetX = entity(0, index, 4), targetY = entity(0, index, 5);
-      disc(targetX, targetY, 101, '#e6373d55', 1, '#ff825c');
-      disc(targetX, targetY, Math.max(2, 101*(1-windup/.83)), '#ed4d4666', 1, '#ffb28c');
+      const attack = entity(0, index, 7);
+      if (attack === 2 || attack === 4 || attack === 6) {
+        const angles = attack === 2 ? [0]
+          : attack === 6 ? [-.74, -.49, -.24, 0, .24, .49, .74] : [-.5, -.25, 0, .25, .5];
+        telegraphLine(x, y, targetX, targetY, angles);
+      } else if (attack) {
+        const radius = attack === 1 ? 61 : attack === 3 ? 100 : 84;
+        telegraphCircle(targetX, targetY, radius, windup);
+        if (attack === 5) telegraphCircle(x, y, 106, windup);
+      }
     }
     const bob = Math.sin(time*(kind === 1 ? 14 : 7)+index) * 2;
-    const size = [91, 73, 158][kind];
+    const size = [91, 73, 158, 177][kind];
     actors.push([y, () => {
-      sprite(kind === 2 ? 2 : 1, x, y+18+bob, size, x < value(state.x) ? 1 : -1,
-        kind === 0 ? 'hue-rotate(26deg) brightness(1.25)' : 'none');
-      if (kind === 2) {
-        ctx.fillStyle = '#2c171d';
-        ctx.fillRect(x-45, y-139, 90, 5);
-        ctx.fillStyle = '#ff746a';
-        ctx.fillRect(x-45, y-139, 90*hp/155, 5);
-      }
+      if (phase) light(x, y - 32, 90, '#ff4e3b91');
+      const filter = ['hue-rotate(26deg) brightness(1.25)', 'none', 'none', 'hue-rotate(315deg) saturate(1.35)'][kind];
+      sprite(kind >= 2 ? 2 : 1, x, y+18+bob, size, x < value(state.x) ? 1 : -1, filter);
+      if (kind >= 2) paintBossHealth(x, Math.max(70, y - size * .82), hp, kind, phase);
     }]);
   }
   for (let index = 0; index < value(state.loot); index++) {
@@ -314,6 +509,10 @@ function draw(value, time) {
 
   actors.push([y, () => {
     disc(x, y+12, 27, '#77f0e867', .26);
+    if (value(state.dashing)) {
+      light(x, y-24, 80, '#7bffecc2');
+      disc(x, y+9, 41, '#b8fff05c', .42, '#c6fff0');
+    }
     if (value(state.hurt) > .25) light(x, y-24, 64, '#ff633e91');
     const bob = Math.sin(time * 9) * 2;
     const torso = engine.material(0, 0);
@@ -322,16 +521,56 @@ function draw(value, time) {
   }]);
   actors.sort(([left], [right]) => left - right).forEach(([, paint]) => paint());
 
-  for (let index = 0; index < value(state.shots); index++) {
-    const sx = entity(1, index, 0), sy = entity(1, index, 1);
-    light(sx, sy, 25, '#70ffefb0');
+  paintProjectiles(entity, 1, value(state.shots), ['#70ffefb0', '#8bf7edbd', '#d7fff1']);
+  paintProjectiles(entity, 4, value(state.enemyShots), ['#fa5b36c4', '#ff8b67', '#fff0bd']);
+}
+
+function telegraphCircle(x, y, radius, windup) {
+  disc(x, y, radius, '#e6373d55', 1, '#ff825c');
+  disc(x, y, Math.max(2, radius * (1 - windup)), '#ed4d4666', 1, '#ffb28c');
+}
+
+function telegraphLine(x, y, targetX, targetY, angles) {
+  const heading = Math.atan2(targetY - y, targetX - x);
+  ctx.save();
+  ctx.strokeStyle = '#ff936bbb';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([9, 7]);
+  ctx.beginPath();
+  for (const spread of angles) {
+    const angle = heading + spread;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(angle) * width, y + Math.sin(angle) * width);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintBossHealth(x, y, hp, kind, phase) {
+  const name = kind === 2 ? 'Kiln Warden' : 'Crown Warden';
+  ctx.save();
+  ctx.font = 'bold 14px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff0cf';
+  ctx.fillText(phase ? `${name} · Enraged` : name, x, y - 7);
+  ctx.fillStyle = '#2c171d';
+  ctx.fillRect(x - 53, y, 106, 6);
+  ctx.fillStyle = '#ff746a';
+  ctx.fillRect(x - 53, y, 106 * hp / (kind === 2 ? 155 : 230), 6);
+  ctx.restore();
+}
+
+function paintProjectiles(entity, group, count, [halo, trail, core]) {
+  for (let index = 0; index < count; index++) {
+    const sx = entity(group, index, 0), sy = entity(group, index, 1);
+    light(sx, sy, 25, halo);
     ctx.beginPath();
-    ctx.moveTo(sx-entity(1,index,2)*28, sy-entity(1,index,3)*28);
+    ctx.moveTo(sx - entity(group, index, 2) * 28, sy - entity(group, index, 3) * 28);
     ctx.lineTo(sx, sy);
-    ctx.strokeStyle = '#8bf7edbd';
+    ctx.strokeStyle = trail;
     ctx.lineWidth = 4;
     ctx.stroke();
-    disc(sx, sy, 5, '#d7fff1');
+    disc(sx, sy, 5, core);
   }
 }
 
