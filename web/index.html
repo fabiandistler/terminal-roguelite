@@ -13,8 +13,10 @@
     <header class="masthead">
       <h1 class="wordmark"><span class="sigil" aria-hidden="true">♜</span> Hollow Crown</h1>
       <div class="vitals">
-        <label for="health">Integrity <b id="hp">100 / 100</b></label>
+        <label for="health">Core <b id="hp">100 / 100</b></label>
         <progress id="health" max="100" value="100"></progress>
+        <label for="shell">Shell <b id="shell-hp">36 / 36</b></label>
+        <progress id="shell" max="36" value="36"></progress>
       </div>
       <div class="vitals dash-vital">
         <label for="dash-meter">Dash <b id="dash-status">Ready</b></label>
@@ -70,9 +72,10 @@
       </section>
       <aside class="workshop" aria-labelledby="forge">
         <h2 id="forge">The Field Forge</h2>
-        <p id="forge-status">Walk over glowing fragments to collect salvage. Reforge after clearing a chamber.</p>
+        <p id="forge-status">Collect glowing salvage. Add plates after combat to grow and protect your core.</p>
         <h3>Golem</h3>
         <div id="loadout"></div>
+        <p id="build-stats"></p>
         <h3>Salvage</h3>
         <div id="salvage"></div>
         <div class="forge-select">
@@ -85,8 +88,12 @@
           <label for="material">Material</label>
           <select id="material"></select>
           <p id="effect"></p>
-          <button type="button" id="equip" disabled>Reforge</button>
+          <div class="forge-actions">
+            <button type="button" class="reinforce" id="reinforce" disabled>Add plate</button>
+            <button type="button" id="equip" disabled>Reforge</button>
+          </div>
         </div>
+        <p id="forge-message" role="status"></p>
       </aside>
     </div>
   </main>

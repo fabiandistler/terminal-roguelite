@@ -67,7 +67,9 @@ impl Game {
         }
         let walk_time = dt - dodge_time;
         if walk_time > 0.0 {
-            let speed = [233.0, 189.0, 286.0, 213.0][self.parts[2]] + self.relics.speed;
+            let speed = [233.0, 189.0, 286.0, 213.0][self.parts[2]]
+                + self.relics.speed
+                + self.golem.speed_bonus();
             let input = movement.unit();
             let desired = Point::default().travel(input, speed);
             let handling = if input.length() > 0.0 { 26.0 } else { 18.0 };
@@ -100,12 +102,16 @@ impl Game {
             }
         } else {
             self.strike = 0.17;
+            let reach = 112.0 + self.golem.blade_reach();
+            let damage = 23.0
+                + [0.0, 8.0, -3.0, 5.0][self.parts[1]]
+                + self.relics.attack
+                + self.golem.strike_bonus();
             for enemy in &mut self.enemies {
                 let delta = enemy.position.offset(self.player);
                 let heading = delta.unit();
-                if delta.length() < 112.0 && self.aim.0 * heading.0 + self.aim.1 * heading.1 > 0.42
+                if delta.length() < reach && self.aim.0 * heading.0 + self.aim.1 * heading.1 > 0.42
                 {
-                    let damage = 23.0 + [0.0, 8.0, -3.0, 5.0][self.parts[1]] + self.relics.attack;
                     enemy.take_hit(heading, damage, 450.0);
                 }
             }
@@ -113,6 +119,9 @@ impl Game {
     }
 
     pub(super) fn advance_shots(&mut self, dt: f32) {
+        let damage = 11.0
+            + [0.0, 4.0, -2.0, 3.0][self.parts[1]]
+            + (self.relics.attack + self.golem.strike_bonus()) * 0.5;
         for shot in &mut self.shots {
             shot.life -= dt;
             if shot.life <= 0.0 || !shot.advance(570.0 * dt, &self.pillars) {
@@ -122,8 +131,6 @@ impl Game {
             for enemy in &mut self.enemies {
                 let radius = if enemy.kind >= 2 { 38.0 } else { 25.0 };
                 if enemy.health > 0.0 && enemy.position.offset(shot.position).length() < radius {
-                    let damage =
-                        11.0 + [0.0, 4.0, -2.0, 3.0][self.parts[1]] + self.relics.attack * 0.5;
                     enemy.take_hit(shot.direction, damage, 145.0);
                     shot.life = 0.0;
                     break;
@@ -190,6 +197,7 @@ impl Game {
             return;
         }
         let heading = path.unit();
+        let damage = 12.0 + self.golem.ram_bonus();
         for enemy in self
             .enemies
             .iter_mut()
@@ -201,7 +209,7 @@ impl Game {
             let reach = if enemy.kind >= 2 { 50.0 } else { 39.0 };
             if enemy.position.offset(nearest).length() < reach {
                 enemy.hit_by_dash = true;
-                enemy.take_hit(heading, 12.0, 560.0);
+                enemy.take_hit(heading, damage, 560.0);
                 if enemy.kind < 2 {
                     enemy.windup = 0.0;
                     enemy.attack = 0;
@@ -212,8 +220,10 @@ impl Game {
 
     fn receive_damage(&mut self, damage: f32) {
         if damage > 0.0 && !self.dash.active() && self.invulnerable == 0.0 {
-            let armor = [0.0, 5.0, -2.0, 3.0][self.parts[0]];
-            self.health = (self.health - (damage - armor - self.relics.guard).max(1.0)).max(0.0);
+            let armor = [0.0, 5.0, -2.0, 3.0][self.parts[0]] + self.golem.armor_bonus();
+            let damage = (damage - armor - self.relics.guard).max(1.0);
+            let overflow = self.golem.absorb(damage, self.player, self.aim);
+            self.health = (self.health - overflow).max(0.0);
             self.invulnerable = 0.43;
         }
     }
@@ -497,6 +507,18 @@ mod tests {
     }
 
     #[test]
+    fn an_iron_arm_extends_blade_reach_and_adds_damage() {
+        encounter(0, 38.0, Point(185.0, 100.0));
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        assert_eq!(entity(0, 0, 6), 38.0);
+
+        encounter(0, 38.0, Point(185.0, 100.0));
+        RUN.with_borrow_mut(|game| assert!(game.golem.reinforce(1, 1)));
+        tick(0.01, 0.0, 0.0, 1.0, 0.0);
+        assert_eq!(entity(0, 0, 6), 11.0);
+    }
+
+    #[test]
     fn a_bolt_has_less_push_than_a_blade() {
         encounter(0, 38.0, Point(225.0, 100.0));
         tick(0.01, 0.0, 0.0, 1.0, 0.0);
@@ -632,6 +654,7 @@ mod tests {
         RUN.with_borrow_mut(|game| {
             game.player = player;
             game.pillars.clear();
+            game.golem = golem::Golem::bare();
             game.enemies = vec![Enemy {
                 health,
                 cooldown: 0.0,

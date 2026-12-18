@@ -25,6 +25,8 @@ progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius:
 progress::-webkit-progress-bar { background: #0c0d0e; }
 progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
+#shell::-webkit-progress-value { background: var(--gold); }
+#shell::-moz-progress-bar { background: var(--gold); }
 #dash-meter::-webkit-progress-value { background: var(--gold); }
 #dash-meter::-moz-progress-bar { background: var(--gold); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(215px, 20vw, 282px); gap: 14px; align-items: start; }
@@ -77,10 +79,16 @@ kbd { font: 600 .68rem ui-monospace, monospace; color: var(--ink); border: 1px s
 #loadout > div { padding: 5px 8px; border-left: 2px solid var(--material); background: #121511; }
 #loadout b { display: block; font-size: .77rem; font-weight: 650; }
 #loadout span { font-size: .73rem; color: var(--muted); }
+.plate-row { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.plate-row span { border: 1px solid var(--plate); border-radius: 2px; padding: 1px 3px; color: var(--ink); }
+.plate-row [data-cracked] { border-style: dashed; }
+#build-stats, #forge-message:not(:empty) { margin-top: 8px; }
+.reinforce { border-color: #9c7951; color: var(--gold); }
 #salvage { display: flex; flex-wrap: wrap; gap: 4px; }
 #salvage span { padding: 2px 6px; font-size: .7rem; border: 1px solid var(--line); color: var(--material); }
 .forge-select { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 8px; margin-top: 10px; font-size: .74rem; }
-.forge-select p, .forge-select button { grid-column: 1 / -1; }
+.forge-select p, .forge-actions { grid-column: 1 / -1; }
+.forge-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .forge-select select { width: 100%; min-width: 0; }
 @media (max-width: 760px) {
   .layout { grid-template-columns: minmax(0, 1fr); }

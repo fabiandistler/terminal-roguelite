@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 mod chambers;
 mod combat;
+mod golem;
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 600.0;
@@ -97,6 +98,7 @@ struct Game {
     state: u8,
     inventory: [u8; 4],
     parts: [usize; 3],
+    golem: golem::Golem,
     enemies: Vec<Enemy>,
     defeated: u32,
     shots: Vec<Shot>,
@@ -137,6 +139,7 @@ impl Game {
             state: 0,
             inventory: [0; 4],
             parts: [0; 3],
+            golem: golem::Golem::new(),
             enemies: Vec::new(),
             defeated: 0,
             shots: Vec::new(),
@@ -167,6 +170,7 @@ impl Game {
         self.dash = combat::Dash::default();
         self.shots.clear();
         self.hostile_shots.clear();
+        self.golem.clear_fragments();
         self.reward_pending = false;
         self.rewards = if room == CROWN_WARDEN {
             None
@@ -206,6 +210,7 @@ impl Game {
             return;
         }
         let was_at_exit = self.at_exit();
+        self.golem.advance_fragments(dt);
         self.advance_movement(dt, movement);
         self.cooldown -= dt;
         self.invulnerable = (self.invulnerable - dt).max(0.0);
@@ -304,6 +309,18 @@ impl Game {
         let old_material = std::mem::replace(&mut self.parts[slot], material);
         self.inventory[old_material] = self.inventory[old_material].saturating_add(1);
     }
+
+    fn reinforce(&mut self, slot: usize, material: usize) {
+        if self.state != 0 || !self.enemies.is_empty() {
+            return;
+        }
+        if let Some(stock) = self.inventory.get_mut(material)
+            && *stock > 0
+            && self.golem.reinforce(slot, material)
+        {
+            *stock -= 1;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -399,6 +416,21 @@ pub extern "C" fn equip(slot: usize, material: usize) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn reinforce(slot: usize, material: usize) {
+    RUN.with_borrow_mut(|game| game.reinforce(slot, material));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plate_count(slot: usize) -> usize {
+    RUN.with_borrow(|game| game.golem.plate_count(slot))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plate(slot: usize, layer: usize, field: u32) -> f32 {
+    RUN.with_borrow(|game| game.golem.plate(slot, layer, field))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn reward_option(index: usize) -> u32 {
     RUN.with_borrow(|game| game.reward_option(index))
 }
@@ -433,6 +465,14 @@ pub extern "C" fn value(field: u32) -> f32 {
         19 => f32::from(u8::from(game.dash.active())),
         20 => game.hostile_shots.len() as f32,
         21 => game.pillars.len() as f32,
+        22 => game.golem.shell_health(),
+        23 => game.golem.shell_capacity(),
+        24 => game.golem.scale(),
+        25 => game.golem.fragment_count() as f32,
+        26 => game.golem.armor_bonus(),
+        27 => game.golem.strike_bonus(),
+        28 => game.golem.speed_bonus(),
+        29 => game.golem.ram_bonus(),
         _ => 0.0,
     })
 }
@@ -480,6 +520,7 @@ pub extern "C" fn entity(group: u32, index: usize, field: u32) -> f32 {
             [position.0, position.1, material as f32][field as usize]
         }
         4 => game.hostile_shots[index].value(field),
+        5 => game.golem.fragment(index, field),
         _ => {
             let pillar = game.pillars[index];
             [pillar.0, pillar.1][field as usize]
@@ -511,6 +552,64 @@ mod tests {
         game.equip(0, 1);
         assert_eq!(game.parts[0], 1);
         assert_eq!(game.inventory[1], 0);
+    }
+
+    #[test]
+    fn a_forge_plate_consumes_salvage_and_grows_the_golem() {
+        restart();
+        RUN.with_borrow_mut(|game| game.inventory[1] = 4);
+        let starting_scale = value(24);
+        let starting_strike = value(27);
+        reinforce(1, 1);
+        assert_eq!(plate_count(1), 1);
+        assert_eq!(material(1, 1), 4);
+
+        RUN.with_borrow_mut(|game| game.enemies.clear());
+        reinforce(1, 1);
+        assert_eq!(material(1, 1), 3);
+        assert_eq!(plate_count(1), 2);
+        assert_eq!(plate(1, 1, 0), 1.0);
+        assert_eq!(plate(1, 1, 1), 25.0);
+        assert_eq!(value(27), starting_strike + 4.0);
+        assert!(value(24) > starting_scale);
+
+        reinforce(1, 1);
+        reinforce(1, 1);
+        reinforce(3, 1);
+        reinforce(1, 5);
+        assert_eq!(plate_count(1), 3);
+        assert_eq!(material(1, 1), 2);
+    }
+
+    #[test]
+    fn a_warden_attack_breaks_off_the_outer_arm_and_weakens_the_golem() {
+        restart();
+        RUN.with_borrow_mut(|game| {
+            game.inventory[1] = 1;
+            game.enemies.clear();
+        });
+        reinforce(1, 1);
+        let before = value(24);
+        RUN.with_borrow_mut(|game| {
+            game.pillars.clear();
+            let mut warden = Enemy::new(Point(270.0, 300.0), 2);
+            warden.cooldown = 0.0;
+            game.enemies.push(warden);
+        });
+
+        for _ in 0..44 {
+            tick(0.02, 0.0, 0.0, 0.0, 0.0);
+        }
+        assert_eq!(plate_count(1), 1);
+        assert_eq!(value(27), 2.0);
+        assert!(value(24) < before);
+        assert_eq!(value(3), 96.0);
+        assert_eq!(value(25), 1.0);
+        assert_eq!(entity(5, 0, 2), 1.0);
+        assert_eq!(entity(5, 0, 4), 1.0);
+        let fragment_y = entity(5, 0, 1);
+        tick(0.02, 0.0, 0.0, 0.0, 0.0);
+        assert!(entity(5, 0, 1) > fragment_y);
     }
 
     #[test]

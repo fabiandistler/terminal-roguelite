@@ -18,6 +18,14 @@ const chamberLight = ['#71351a20', '#77572937', '#65374840', '#7b40253c', '#3837
 const materials = ['Clay', 'Iron', 'Rootwood', 'Basalt'];
 const materialColors = ['#eaac7a', '#b9dfff', '#a8ed94', '#ddabd9'];
 const parts = ['Torso', 'Arms', 'Legs'];
+const plateCapacity = [12, 25, 15, 21];
+const plateBonuses = [[1, 2, 1, 2], [2, 4, 2, 3], [7, 5, 12, 6]];
+const plateSockets = [
+  [[5, -63, 10, .2], [-23, -73, 11, -.45], [26, -76, 11, .38]],
+  [[-33, -40, 10, -.45], [33, -43, 10, .26], [35, -60, 9, -.15]],
+  [[-16, -18, 8, .15], [21, -22, 8, -.53], [9, -34, 8, .28]],
+];
+const plateFaces = ['#9d532d', '#527b95', '#506847', '#6c4769'];
 const partEffects = [
   ['Standard guard', '5 less damage per hit', '2 more damage per hit', '3 less damage per hit'],
   ['Standard strikes', 'Stronger hits, 13% longer cooldown', 'Lighter hits, 21% shorter cooldown', 'Stronger hits, 4% longer cooldown'],
@@ -47,11 +55,13 @@ let playerLean = 0;
 let wake = [];
 let wallHit = null;
 let wallContact = false;
+let previousPieces = 0;
 
 const state = {
   room: 0, x: 1, y: 2, hp: 3, aimX: 4, aimY: 5, slash: 6, end: 7,
   enemies: 9, shots: 10, loot: 11, hurt: 12, totalRooms: 13, layout: 14, maxHp: 15,
   dash: 16, reward: 17, kills: 18, dashing: 19, enemyShots: 20, pillars: 21,
+  shell: 22, shellCapacity: 23, scale: 24, fragments: 25, armor: 26, blade: 27, speed: 28, ram: 29,
 };
 
 function loadImage(path) {
@@ -185,6 +195,8 @@ byId('start').addEventListener('click', () => {
   if (screen !== 'pause') {
     engine.restart_seeded(crypto.getRandomValues(new Uint32Array(1))[0], boonId);
     clearMotion();
+    previousPieces = 0;
+    byId('forge-message').textContent = '';
     setMode(0);
   }
   resume();
@@ -301,8 +313,19 @@ byId('buy').addEventListener('click', async () => {
 const slot = byId('part');
 const stock = byId('material');
 const equip = byId('equip');
+const reinforce = byId('reinforce');
 equip.addEventListener('click', event => {
   if (stock.value !== '') engine.equip(Number(slot.value), Number(stock.value));
+  returnToArena(event);
+});
+reinforce.addEventListener('click', event => {
+  const part = Number(slot.value);
+  const material = Number(stock.value);
+  const before = engine.plate_count(part);
+  engine.reinforce(part, material);
+  if (engine.plate_count(part) > before) {
+    byId('forge-message').textContent = `${materials[material]} plate added to ${parts[part].toLowerCase()}.`;
+  }
   returnToArena(event);
 });
 slot.addEventListener('change', updateEquip);
@@ -312,19 +335,41 @@ function updateEquip() {
   if (!engine) return;
   const choice = stock.value;
   const part = Number(slot.value);
+  const material = Number(choice);
   const combat = engine.value(state.enemies) !== 0;
-  equip.disabled = screen !== 'play' || choice === '' || combat || Number(choice) === engine.material(part, 0);
-  byId('effect').textContent = choice === '' ? 'Collect a fragment to reforge.' : partEffects[part][Number(choice)];
+  const blocked = screen !== 'play' || choice === '' || combat;
+  equip.disabled = blocked || material === engine.material(part, 0);
+  const full = engine.plate_count(part) >= 3;
+  reinforce.disabled = blocked || full;
+  if (choice === '') {
+    byId('effect').textContent = 'Collect salvage to add a plate or reforge.';
+    return;
+  }
+  const bonus = plateBonuses[part][material];
+  const plateEffect = [`+${bonus} armor`, `+${bonus} Blade, +${bonus / 2} Bolt, +7 reach`, `+${bonus} speed`][part];
+  const addPlate = full ? 'All 3 plate slots filled' : `Add plate · ${plateCapacity[material]} shell HP, ${plateEffect}, +1.5 ram damage`;
+  byId('effect').textContent = `${addPlate}. Reforge · ${partEffects[part][material]}.`;
 }
 
-function updateHud(value) {
+function readPlates() {
+  return parts.map((_, slotIndex) => Array.from({length: engine.plate_count(slotIndex)}, (_, index) => {
+    const material = engine.plate(slotIndex, index, 0);
+    const hp = engine.plate(slotIndex, index, 1);
+    const capacity = engine.plate(slotIndex, index, 2);
+    return {material, hp, capacity};
+  }));
+}
+
+function updateHud(value, plates) {
   const room = value(state.room);
   const layout = value(state.layout);
   const enemies = value(state.enemies);
   const hp = Math.ceil(value(state.hp));
   const maxHp = value(state.maxHp);
+  const shell = Math.ceil(value(state.shell));
+  const shellCapacity = value(state.shellCapacity);
   const dash = value(state.dash);
-  const nextHud = [room, layout, enemies, hp, maxHp, dash > 0, screen].join('/');
+  const nextHud = [room, layout, enemies, hp, maxHp, shell, shellCapacity, dash > 0, screen].join('/');
   if (nextHud !== hudKey) {
     hudKey = nextHud;
     byId('room').textContent = rooms[room];
@@ -336,18 +381,28 @@ function updateHud(value) {
     byId('health').max = maxHp;
     byId('health').value = hp;
     byId('hp').textContent = `${hp} / ${maxHp}`;
+    byId('shell').max = shellCapacity || 1;
+    byId('shell').value = shell;
+    byId('shell-hp').textContent = shellCapacity ? `${shell} / ${shellCapacity}` : 'Bare';
     byId('dash-status').textContent = dash > 0 ? 'Recharging' : 'Ready';
     for (const id of ['pause', 'melee', 'ranged']) byId(id).disabled = screen !== 'play';
     byId('dash').disabled = screen !== 'play' || dash > 0;
     byId('forge-status').textContent = screen !== 'play' || enemies
-      ? 'Walk over glowing fragments to collect salvage. Reforge after clearing a chamber.'
-      : 'Forge open. Reforging returns the replaced material to your salvage.';
+      ? 'Collect glowing salvage. Add plates after combat to grow and protect your core.'
+      : 'Add plates to grow and strengthen your ram. Reforge swaps the base material.';
     updateEquip();
   }
   byId('dash-meter').value = 1 - dash;
   const counts = materials.map((_, index) => engine.material(index, 1));
   const equipped = parts.map((_, index) => engine.material(index, 0));
-  const nextWorkshop = counts.join(',') + '/' + equipped.join(',');
+  const pieces = plates.reduce((total, layers) => total + layers.length, 0);
+  if (pieces < previousPieces) {
+    const lost = previousPieces - pieces;
+    byId('forge-message').textContent = `${lost} ${lost === 1 ? 'plate' : 'plates'} shattered.`;
+  }
+  previousPieces = pieces;
+  const layersKey = plates.map(layers => layers.map(({material, hp}) => `${material}:${Math.ceil(hp)}`).join(',')).join('/');
+  const nextWorkshop = counts.join(',') + '/' + equipped.join(',') + '/' + layersKey;
   if (nextWorkshop === workshopKey) return;
   workshopKey = nextWorkshop;
   const previous = stock.value;
@@ -361,9 +416,21 @@ function updateHud(value) {
     label.textContent = `${parts[index]} · ${materials[material]}`;
     const effect = document.createElement('span');
     effect.textContent = partEffects[index][material];
-    part.append(label, effect);
+    const layers = document.createElement('div');
+    layers.className = 'plate-row';
+    for (const plate of plates[index]) {
+      const piece = document.createElement('span');
+      piece.style.setProperty('--plate', materialColors[plate.material]);
+      piece.toggleAttribute('data-cracked', plate.hp < plate.capacity);
+      piece.textContent = `${materials[plate.material]} ${Math.ceil(plate.hp)}/${plate.capacity}`;
+      layers.append(piece);
+    }
+    if (!layers.childElementCount) layers.textContent = 'Bare';
+    part.append(label, effect, layers);
     return part;
   }));
+  const bonuses = [['armor', 'armor'], ['blade', 'Blade'], ['speed', 'speed'], ['ram', 'ram damage']];
+  byId('build-stats').textContent = bonuses.map(([field, label]) => `+${value(state[field])} ${label}`).join(' · ');
   byId('salvage').replaceChildren(...counts.map((count, material) => {
     const tag = document.createElement('span');
     tag.style.setProperty('--material', materialColors[material]);
@@ -395,8 +462,9 @@ function frame(now) {
     if (end) finishRun(end);
     else if (value(state.reward)) showRewards();
   }
-  draw(value, time);
-  updateHud(value);
+  const plates = readPlates();
+  draw(value, time, plates);
+  updateHud(value, plates);
   requestAnimationFrame(frame);
 }
 
@@ -474,7 +542,7 @@ function light(x, y, radius, color) {
   disc(x, y, radius, halo);
 }
 
-function draw(value, time) {
+function draw(value, time, plates) {
   const room = value(state.room);
   const layout = value(state.layout);
   const enemyCount = value(state.enemies);
@@ -550,41 +618,123 @@ function draw(value, time) {
   const x = value(state.x), y = value(state.y);
   const aimX = value(state.aimX), aimY = value(state.aimY);
   const slash = value(state.slash);
-  if (slash > 0) paintSlash(x, y, Math.atan2(aimY, aimX), slash);
+  const scale = value(state.scale);
+  if (slash > 0) paintSlash(x, y, Math.atan2(aimY, aimX), slash, 7 * plates[1].length);
   if (!motion.matches) paintWake();
 
   actors.push([y, () => {
-    disc(x, y+12, 27, '#77f0e867', .26);
+    disc(x, y+12, 27 * scale, '#77f0e867', .26);
     if (value(state.dashing)) {
-      light(x, y-24, 80, '#7bffecc2');
-      disc(x, y+9, 41, '#b8fff05c', .42, '#c6fff0');
+      light(x, y-24, 80 * scale, '#7bffecc2');
+      disc(x, y+9, 41 * scale, '#b8fff05c', .42, '#c6fff0');
     }
     if (value(state.hurt) > .25) light(x, y-24, 64, '#ff633e91');
     const bob = motion.matches ? 0 : Math.sin(time * 9) * 2;
-    const torso = engine.material(0, 0);
-    const filter = ['none', 'saturate(.6) hue-rotate(22deg)', 'hue-rotate(49deg)', 'hue-rotate(300deg)'][torso];
-    sprite(0, x, y+14+bob, 108, aimX < -0.1 ? -1 : 1, filter, playerLean);
+    paintGolem(x, y + 14 + bob, scale, aimX < -0.1 ? -1 : 1, plates);
   }]);
   actors.sort(([left], [right]) => left - right).forEach(([, paint]) => paint());
 
+  paintFragments(entity, value(state.fragments));
   if (wallHit) paintImpact(wallHit.x, wallHit.y + 5, wallHit.life / .2, '#c6fff0');
   paintProjectiles(entity, 1, value(state.shots), ['#70ffefb0', '#8bf7edbd', '#d7fff1']);
   paintProjectiles(entity, 4, value(state.enemyShots), ['#fa5b36c4', '#ff8b67', '#fff0bd']);
 }
 
-function paintSlash(x, y, angle, slash) {
+function paintGolem(x, y, scale, facing, plates) {
+  const torso = engine.material(0, 0);
+  const filter = ['none', 'saturate(.6) hue-rotate(22deg)', 'hue-rotate(49deg)', 'hue-rotate(300deg)'][torso];
+  const bodyScale = scale * .89;
+  sprite(0, x, y, 108 * bodyScale, facing, filter, playerLean);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(playerLean);
+  ctx.scale(facing * bodyScale, bodyScale);
+  for (const [part, layers] of plates.entries()) {
+    for (const [index, {material, hp, capacity}] of layers.entries()) {
+      const [px, py, size, angle] = plateSockets[part][index];
+      paintStone(px, py, size, angle, material, 1 - hp / capacity);
+    }
+  }
+  ctx.restore();
+}
+
+function paintStone(x, y, size, angle, material, fracture) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(size, size);
+  ctx.fillStyle = plateFaces[material];
+  ctx.strokeStyle = '#211915';
+  ctx.lineWidth = .16;
+  ctx.beginPath();
+  ctx.moveTo(-1, -.32);
+  ctx.lineTo(-.42, -.91);
+  ctx.lineTo(.48, -.82);
+  ctx.lineTo(.96, -.2);
+  ctx.lineTo(.67, .68);
+  ctx.lineTo(-.16, .95);
+  ctx.lineTo(-.88, .53);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = materialColors[material];
+  ctx.beginPath();
+  ctx.moveTo(-.8, -.3);
+  ctx.lineTo(-.38, -.74);
+  ctx.lineTo(.41, -.65);
+  ctx.lineTo(.64, -.32);
+  ctx.lineTo(-.03, .04);
+  ctx.closePath();
+  ctx.fill();
+  if (fracture > .06) {
+    ctx.strokeStyle = '#241719';
+    ctx.lineWidth = .15 + fracture * .1;
+    ctx.beginPath();
+    ctx.moveTo(-.15, -.86);
+    ctx.lineTo(.15, -.33);
+    ctx.lineTo(-.16, -.01);
+    ctx.lineTo(.24, .26);
+    ctx.lineTo(.01, .7 + fracture * .18);
+    if (fracture > .45) {
+      ctx.moveTo(-.16, -.01);
+      ctx.lineTo(-.67, .24);
+      ctx.lineTo(-.92, .17);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function paintFragments(entity, count) {
+  for (let index = 0; index < count; index++) {
+    const x = entity(5, index, 0), y = entity(5, index, 1);
+    const material = entity(5, index, 2), age = entity(5, index, 3);
+    const slot = entity(5, index, 4);
+    const fade = Math.max(0, 1 - age / .8);
+    const lift = motion.matches ? 0 : Math.sin(Math.PI * fade) * (18 + 5 * (2 - slot));
+    const angle = motion.matches ? 0 : age * 10 + slot;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, fade * 3);
+    disc(x, y, 10, '#120f13ae', .37);
+    paintStone(x, y - lift, 10, angle, material, .8);
+    if (age < .24) paintImpact(x, y - lift, 1 - age / .24, materialColors[material]);
+    ctx.restore();
+  }
+}
+
+function paintSlash(x, y, angle, slash, reach) {
   const strength = Math.min(1, slash / .17);
   const spread = motion.matches ? 1.11 : .9 + .21 * (1 - strength);
   ctx.save();
   ctx.globalAlpha = Math.min(1, strength * 1.7);
   ctx.beginPath();
-  ctx.arc(x, y, 111, angle - spread, angle + spread);
-  ctx.arc(x, y, 72, angle + spread, angle - spread, true);
+  ctx.arc(x, y, 111 + reach, angle - spread, angle + spread);
+  ctx.arc(x, y, 72 + reach, angle + spread, angle - spread, true);
   ctx.closePath();
   ctx.fillStyle = '#f8aa6559';
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(x, y, 107, angle - spread, angle + spread);
+  ctx.arc(x, y, 107 + reach, angle - spread, angle + spread);
   ctx.strokeStyle = '#ffcf7e';
   ctx.lineWidth = 8;
   ctx.lineCap = 'round';
