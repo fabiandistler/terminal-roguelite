@@ -1,0 +1,292 @@
+{
+  "approved": false,
+  "language": "python",
+  "target": "http-service",
+  "items": [
+    {
+      "id": "prd-01",
+      "title": "Scaffold the Python project",
+      "detail": "Create a flat uv package at the repo root named terminal-roguelite with import terminal_roguelite. Apply the Python scaffold baseline in toolchains.md, including the dev group, lockfile and branch coverage configuration. Add a minimal import test and make the package build from the root.",
+      "deps": [],
+      "check": "uv sync --locked && uv build && uv run pytest -q",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-02",
+      "title": "Set up local and GitHub CI",
+      "detail": "Create ci.sh and the Python GitHub workflow from toolchains.md. Run locked sync, tests, Ruff lint and formatting and ty from the same script. Skip plans-only edits and run shell scripts through Bash.",
+      "deps": [
+        "prd-01"
+      ],
+      "check": "bash ci.sh",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-03",
+      "title": "Model and initialize a seeded run",
+      "detail": "Define the run state, body, material, room, entity, vector and input types. Generate deterministic room layouts for a seed with three connected rooms and a predictable fixture seed. Start with a clay body and expose ready-to-use run state to both frontends. Separate movement, aim, attack mode, equip and restart intents in Controls.\nProduces: new_run(seed: int) -> RunState",
+      "deps": [
+        "prd-02"
+      ],
+      "check": "uv run pytest -q tests/test_runs.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-04",
+      "title": "Calculate stats from golem body materials",
+      "detail": "Define clay as the baseline, earth as durable, iron as protective and heavy, and wood as agile and less protective. Derive max health and protection from torso, movement speed from legs, and damage or attack cadence from arms. Give each material a short stat description for players.\nProduces: body_stats(parts: BodyParts) -> BodyStats",
+      "deps": [
+        "prd-03"
+      ],
+      "check": "uv run pytest -q tests/test_material_stats.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-05",
+      "title": "Move and collide within a room",
+      "detail": "Advance movement from directional input and body speed. Normalize diagonals, confine the player to the room, and stop movement at walls and obstacles. Keep movement independent of aim.\nConsumes: body_stats(parts: BodyParts) -> BodyStats\nProduces: move_player(run: RunState, move: Vector, dt: float) -> None",
+      "deps": [
+        "prd-04"
+      ],
+      "check": "uv run pytest -q tests/test_movement.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-06",
+      "title": "Implement melee and ranged player attacks",
+      "detail": "Apply a short melee arc and a ranged projectile with distinct cadence and range. Resolve hit geometry, projectile walls, expiry and damage using the selected mode and aim. Both modes are available from the start. Give each kill a single pending drop.\nConsumes: body_stats(parts: BodyParts) -> BodyStats\nProduces: advance_player_attacks(run: RunState, controls: Controls, dt: float) -> None",
+      "deps": [
+        "prd-03",
+        "prd-04"
+      ],
+      "check": "uv run pytest -q tests/test_player_attacks.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-07",
+      "title": "Advance regular enemies and the boss",
+      "detail": "Build two regular enemy behaviors and a boss with a visible wind-up and recovery. Update enemies when player input is neutral and apply enemy damage using body protection. Keep telegraph, contact cadence and knockback deterministic when relevant.\nConsumes: body_stats(parts: BodyParts) -> BodyStats\nProduces: advance_enemies(run: RunState, dt: float) -> None",
+      "deps": [
+        "prd-03",
+        "prd-04"
+      ],
+      "check": "uv run pytest -q tests/test_enemies.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-08",
+      "title": "Collect room finds and enemy drops",
+      "detail": "Place material finds and material drops in the room according to seeded content and pending enemy kills. Collect on proximity, update inventory exactly once per pickup and include both sources on a documented reference seed.\nProduces: collect_materials(run: RunState) -> None",
+      "deps": [
+        "prd-03",
+        "prd-06"
+      ],
+      "check": "uv run pytest -q tests/test_loot.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-09",
+      "title": "Equip a found material between fights",
+      "detail": "Equip torso, arms or legs only after combat is cleared. Consume one inventory unit and return the previous material. Preserve current health subject to the new maximum, with no free healing. Return false for invalid or unchanged actions and preserve inventory.\nConsumes: body_stats(parts: BodyParts) -> BodyStats\nProduces: equip_material(run: RunState, slot: BodySlot, material: Material) -> bool",
+      "deps": [
+        "prd-04",
+        "prd-08"
+      ],
+      "check": "uv run pytest -q tests/test_equipment.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-10",
+      "title": "Gate doors and resolve the run",
+      "detail": "Open the exit when the room is clear, advance on entering its exit, and carry the player body and inventory forward. End the run on lethal damage or defeating the boss. Define the result of simultaneous lethal damage and boss defeat as defeat.\nProduces: advance_rooms(run: RunState) -> None",
+      "deps": [
+        "prd-03",
+        "prd-07"
+      ],
+      "check": "uv run pytest -q tests/test_rooms.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-11",
+      "title": "Drive the deterministic real-time simulation",
+      "detail": "Compose the movement, attacks, enemies, loot, equipment and room rules at a fixed 30 Hz. Define stable ordering and advance idle ticks. Restart from the initial seed when requested after victory or defeat, and freeze finished runs otherwise. Verify a reproducible seeded route through equipment, boss, defeat and restart.\nConsumes: new_run(seed: int) -> RunState\nConsumes: move_player(run: RunState, move: Vector, dt: float) -> None\nConsumes: advance_player_attacks(run: RunState, controls: Controls, dt: float) -> None\nConsumes: advance_enemies(run: RunState, dt: float) -> None\nConsumes: collect_materials(run: RunState) -> None\nConsumes: equip_material(run: RunState, slot: BodySlot, material: Material) -> bool\nConsumes: advance_rooms(run: RunState) -> None\nProduces: step_run(run: RunState, controls: Controls) -> None",
+      "deps": [
+        "prd-03",
+        "prd-05",
+        "prd-06",
+        "prd-07",
+        "prd-08",
+        "prd-09",
+        "prd-10"
+      ],
+      "check": "uv run pytest -q tests/test_simulation.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-12",
+      "title": "Expose a shared game view for both clients",
+      "detail": "Create a serializable player-facing GameView containing room geometry, actors, aim, attack effects, boss cues, health, material inventory, equipped parts, current mode, room status and end state. Include material trade-offs and eligible swaps. Keep view generation free of state mutation.\nConsumes: body_stats(parts: BodyParts) -> BodyStats\nProduces: view_run(run: RunState) -> GameView",
+      "deps": [
+        "prd-04",
+        "prd-11"
+      ],
+      "check": "uv run pytest -q tests/test_game_view.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-13",
+      "title": "Map terminal keys to real-time controls",
+      "detail": "Map WASD and arrow keys to movement and aim independently over a short key-expiry window to accommodate terminal key repeats. Support Q to change mode plus the documented swap, restart and exit keys. Handle arrow escapes, simultaneous directional intent and release by expiry.\nProduces: read_terminal_controls(keys: TerminalKeys) -> Controls",
+      "deps": [
+        "prd-03"
+      ],
+      "check": "uv run pytest -q tests/test_terminal_controls.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-14",
+      "title": "Draw the terminal game and its controls",
+      "detail": "Render distinct floor, wall, golem, enemy, exit, telegraph and pickup symbols. Show health, room, attack mode, equipped parts, inventory and relevant controls. Handle small terminals and provide a readable uncolored rendering.\nConsumes: view_run(run: RunState) -> GameView\nProduces: render_terminal(view: GameView, width: int, height: int) -> str",
+      "deps": [
+        "prd-12"
+      ],
+      "check": "uv run pytest -q tests/test_terminal_rendering.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-15",
+      "title": "Run the terminal game at a fixed cadence",
+      "detail": "Install the terminal-roguelite entry point. Run the fixed-step simulation independently of keyboard input using a monotonic clock. Use standard-library terminal facilities, restore the terminal on exit, and document the supported Linux/macOS terminal controls. Exercise startup and cleanup in a PTY.\nConsumes: new_run(seed: int) -> RunState\nConsumes: step_run(run: RunState, controls: Controls) -> None\nConsumes: view_run(run: RunState) -> GameView\nConsumes: read_terminal_controls(keys: TerminalKeys) -> Controls\nConsumes: render_terminal(view: GameView, width: int, height: int) -> str",
+      "deps": [
+        "prd-03",
+        "prd-11",
+        "prd-12",
+        "prd-13",
+        "prd-14"
+      ],
+      "check": "uv run pytest -q tests/test_terminal_entrypoint.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-16",
+      "title": "Serve the browser shell and health endpoint",
+      "detail": "Provide a FastAPI app factory with /health, a same-origin browser shell and bundled static assets. Keep the health response independent of game sessions. Package assets so they work from an installed wheel, and verify responses with the app test client.\nProduces: create_app() -> FastAPI",
+      "deps": [
+        "prd-02"
+      ],
+      "check": "uv run pytest -q tests/test_http_app.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-17",
+      "title": "Connect independently ticking browser runs",
+      "detail": "Attach a same-origin WebSocket with one run per connection, fixed server ticks, and periodic GameView snapshots. Validate control messages, clear stale held input, preserve discrete action edges and release state on disconnect. Use a single shared browser protocol, disallow cross-origin control and test simultaneous independent runs.\nConsumes: new_run(seed: int) -> RunState\nConsumes: step_run(run: RunState, controls: Controls) -> None\nConsumes: view_run(run: RunState) -> GameView\nConsumes: create_app() -> FastAPI",
+      "deps": [
+        "prd-03",
+        "prd-11",
+        "prd-12",
+        "prd-16"
+      ],
+      "check": "uv run pytest -q tests/test_websocket_runs.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-18",
+      "title": "Draw the angled browser arena and controls",
+      "detail": "Render original angled room geometry, distinct body materials, attack ranges and boss cues from snapshots. Provide mobile-friendly status and material swap controls. Use independent Pointer Events for movement and aim, release input on cancellation, and support desktop keyboard play including attack mode switching. Cover the shipped client assets and message contract with automated checks.",
+      "deps": [
+        "prd-17"
+      ],
+      "check": "uv run pytest -q tests/test_browser_client.py",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-19",
+      "title": "Package the service for HTTPS hosting",
+      "detail": "Build a multi-stage Dockerfile with a test target and an unprivileged runtime containing the wheel and static assets. Use a configurable HTTP port and document running the game locally and behind an HTTPS platform with WebSocket support. Include Dockerfile checks in CI on a Docker-capable runner.",
+      "deps": [
+        "prd-15",
+        "prd-18"
+      ],
+      "check": "docker build --check . && hadolint Dockerfile && docker build --target test -t app:test-stage .",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    },
+    {
+      "id": "prd-20",
+      "title": "Play a run in a terminal and iPhone Safari",
+      "detail": "Play through both interfaces and confirm independent aim and movement, both attack modes, material swaps, boss visibility, victory or defeat and restart. In iPhone Safari check two simultaneous fingers, portrait and landscape layouts, and controls after a canceled touch.",
+      "deps": [
+        "prd-15",
+        "prd-18"
+      ],
+      "check": null,
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec",
+      "manual_reason": "Requires hands-on terminal play and a physical iPhone running Safari."
+    },
+    {
+      "id": "prd-21",
+      "title": "Verify the public game link from an iPhone",
+      "detail": "Deploy the built container to an authorized HTTPS host that supports WebSockets, then open the public URL on an iPhone outside the host network. Play through a room and record the URL and outcome.",
+      "deps": [
+        "prd-19"
+      ],
+      "check": null,
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec",
+      "manual_reason": "Requires a hosting account or infrastructure, deployment authorization and an iPhone on mobile data."
+    },
+    {
+      "id": "prd-22",
+      "title": "Smoke-test the built HTTP service",
+      "detail": "Build and start the final image, wait for the public service health endpoint on the local port and clean up the container on every path.",
+      "deps": [
+        "prd-19"
+      ],
+      "check": "docker rm -f app-smoke >/dev/null 2>&1; docker build -t app:test . && docker run --rm -d -p 8000:8000 --name app-smoke app:test && curl -sf --retry 10 --retry-all-errors --retry-delay 1 localhost:8000/health; rc=$?; docker rm -f app-smoke >/dev/null 2>&1; exit $rc",
+      "passes": false,
+      "attempts": 0,
+      "origin": "spec"
+    }
+  ]
+}
