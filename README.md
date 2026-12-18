@@ -37,17 +37,7 @@ Open [the game](http://127.0.0.1:8000).
 For a phone on the same network, run `HOST=0.0.0.0 cargo run --locked` and
 open the computer's LAN address on port 8000. Set `PORT` to use another port.
 
-## Posit Workbench
 
-Run the game server in one Workbench terminal. In a second terminal in the
-same session, run:
-
-```sh
-/usr/lib/rstudio-server/bin/rserver-url -l 8000
-```
-
-Open the URL it prints in a browser tab. Keep the final slash in the URL so
-the browser resolves the game assets inside the session's proxy path.
 
 ## Checks
 
